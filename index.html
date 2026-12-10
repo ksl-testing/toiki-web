@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Custom Controller — flash + measure (first slice)</title>
+<meta name="description" content="First slice: flash a .bin over WebSerial, run the at-rest + gentle-breath measurement, export a session CSV. Static page, no backend, no account.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23d4a24c'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%230d1014'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <h1>Flash + measure</h1>
+      <p class="sub">Custom Controller · first slice · bench coach + WEB-12 flash panel + export</p>
+    </div>
+  </div>
+  <div class="topmeta">
+    <span id="modeBadge" class="pill pill-mock">MOCK — no hardware</span>
+    <span id="serialSupport" class="pill pill-muted">checking browser…</span>
+  </div>
+</header>
+
+<p class="notice" id="browserNotice" hidden></p>
+
+<main>
+<details class="panel" open>
+  <summary><span class="panel-title">1 · Session</span> <span class="panel-hint">identity that travels with every row</span></summary>
+  <div class="panel-body">
+    <div class="grid">
+      <label><span>Date</span><input id="s-date" type="date"></label>
+      <label><span>Host</span><input id="s-host" placeholder="e.g. mac-studio" autocomplete="off"></label>
+      <label><span>Port</span><input id="s-port" placeholder="/dev/cu.usbmodem…" autocomplete="off"></label>
+      <label><span>Commit</span><input id="s-commit" placeholder="short sha of the firmware build" autocomplete="off"></label>
+      <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
+      <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
+      <label><span>Hardware build</span>
+        <select id="s-hw">
+          <option value="">— pick a config —</option>
+          <option value="CFG-001">CFG-001 · Feather 5483 + BMP585 rev B, 3×5 tube 150 mm, guide-direct, no collar</option>
+          <option value="CFG-002">CFG-002 · Feather 5483 + BMP585 rev B, 3×5 tube 300 mm, guide-direct, no collar</option>
+          <option value="CFG-003">CFG-003 · Feather 5483 + BMP585 rev B, 4×7 tube 150 mm + 3 mm reducer stub, guide-direct</option>
+          <option value="__custom">Other / new config…</option>
+        </select>
+      </label>
+      <label id="s-hw-custom-wrap" hidden><span>Custom config id</span><input id="s-hw-custom" placeholder="e.g. CFG-004" autocomplete="off"></label>
+      <label class="wide"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
+    </div>
+    <p class="field-note">Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code> · Hardware configs are defined in <code>research/hardware-registry.md</code> (phase 0); the three entries above are starters until that file exists. A new tube or collar means a new config id, even on the same board.</p>
+  </div>
+</details>
+
+<details class="panel" open>
+  <summary><span class="panel-title">2 · Flash</span> <span class="panel-hint">bring your own .bin — drag, check, flash, verify</span></summary>
+  <div class="panel-body">
+    <div class="mode-row" role="group" aria-label="Transport mode">
+      <span>Mode:</span>
+      <label class="radio"><input type="radio" name="mode" value="mock" checked> <span>Mock (no hardware — full flow, simulated device)</span></label>
+      <label class="radio"><input type="radio" name="mode" value="serial"> <span>Real device (WebSerial)</span></label>
+    </div>
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .bin file here or press Enter to browse">
+      <p><strong>Drop a .bin here</strong> or <button id="browseBin" class="btn btn-small" type="button">browse…</button></p>
+      <p class="muted">Merged image at <code>0x0</code> is the common path. An <code>app</code> build flashes at <code>0x10000</code>. Nothing is written until you press Flash.</p>
+      <input id="binFile" type="file" accept=".bin" hidden>
+    </div>
+    <dl class="bininfo" id="binInfo" hidden>
+      <div><dt>File</dt><dd id="binName">—</dd></div>
+      <div><dt>Size</dt><dd id="binSize">—</dd></div>
+      <div><dt>SHA-256</dt><dd><code id="binHash">—</code></dd></div>
+      <div><dt>Layout</dt><dd id="binLayout">—</dd></div>
+      <div><dt>Offset</dt><dd><select id="binOffset" aria-label="Flash offset">
+        <option value="0">0x0 (merged image)</option>
+        <option value="65536">0x10000 (app image)</option>
+      </select></dd></div>
+    </dl>
+    <p class="warn" id="binWarn" hidden></p>
+    <div class="actions">
+      <button id="connectBtn" class="btn" type="button">Connect + identify device</button>
+      <button id="flashBtn" class="btn btn-primary" type="button" disabled>Flash</button>
+      <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled>Cancel</button>
+    </div>
+    <dl class="bininfo" id="devInfo" hidden>
+      <div><dt>Chip</dt><dd id="devChip">—</dd></div>
+      <div><dt>MAC</dt><dd><code id="devMac">—</code></dd></div>
+      <div><dt>Features</dt><dd id="devFeatures">—</dd></div>
+      <div><dt>Verify</dt><dd id="devVerify">—</dd></div>
+    </dl>
+    <div class="progress" id="flashProgress" hidden>
+      <div class="progress-bar"><span id="flashBar"></span></div>
+      <span id="flashPct" class="mono">0%</span>
+    </div>
+    <p class="field-note"><strong>Recovery:</strong> hold BOOT, tap RESET, release BOOT → download mode. If a flash is cancelled or fails, the device stays in download mode and can be re-flashed.</p>
+  </div>
+</details>
+
+<details class="panel" open>
+  <summary><span class="panel-title">3 · Measure</span> <span class="panel-hint">M-02 at-rest null + M-03 gentle breath</span></summary>
+  <div class="panel-body">
+    <div class="grid">
+      <label><span>Test</span>
+        <select id="m-test">
+          <option value="M-02">M-02 · at-rest null (60 s)</option>
+          <option value="M-03">M-03 · gentle breath (~10 s)</option>
+        </select>
+      </label>
+      <label><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="60"></label>
+      <label><span>Tube length (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
+      <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
+    </div>
+    <p class="field-note">Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    <div class="actions">
+      <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
+      <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
+      <span id="measureState" class="pill pill-muted">idle</span>
+    </div>
+    <canvas id="traceChart" width="860" height="180" aria-label="Live pressure trace"></canvas>
+    <div class="live">
+      <span>Δp <strong id="liveDelta">—</strong> hPa</span>
+      <span>CC <strong id="liveCc">—</strong></span>
+      <span>samples <strong id="liveN">0</strong></span>
+      <span>elapsed <strong id="liveT">0.0 s</strong></span>
+    </div>
+    <dl class="bininfo" id="metrics" hidden>
+      <div><dt>Verdict</dt><dd id="mVerdict">—</dd></div>
+      <div><dt>Peak-to-peak</dt><dd id="mP2p">—</dd></div>
+      <div><dt>Mean / stdev</dt><dd id="mMean">—</dd></div>
+      <div><dt>Peak delta / CC max</dt><dd id="mPeak">—</dd></div>
+      <div><dt>Rise / fall</dt><dd id="mRise">—</dd></div>
+      <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
+    </dl>
+  </div>
+</details>
+
+<details class="panel" open>
+  <summary><span class="panel-title">4 · Export</span> <span class="panel-hint">one session, one file — the record, not the workbook</span></summary>
+  <div class="panel-body">
+    <p class="field-note">Session CSV is the long-format result file (schema v2, 20 columns): one row per metric, identity on every row. The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them.</p>
+    <p class="warn" id="exportWarn" hidden></p>
+    <div class="actions">
+      <button id="dlCsvBtn" class="btn btn-primary" type="button" disabled>Download session CSV</button>
+      <button id="dlTraceBtn" class="btn" type="button" disabled>Download trace CSV</button>
+      <button id="dlJsonBtn" class="btn" type="button" disabled>Download JSON</button>
+      <button id="copyCsvBtn" class="btn" type="button" disabled>Copy CSV to clipboard</button>
+    </div>
+    <p class="field-note">Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to <code>results-struck/</code> with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.</p>
+  </div>
+</details>
+
+<section class="panel" aria-label="Log">
+  <div class="panel-body">
+    <div class="log-head"><strong>Log</strong> <button id="clearLogBtn" class="btn btn-small btn-ghost" type="button">Clear</button></div>
+    <pre id="log" class="log" aria-live="polite"></pre>
+  </div>
+</section>
+
+<div id="selftest" hidden></div>
+
+<footer class="foot">
+  <p><strong>First slice.</strong> Flash + M-02/M-03 + export only. No presets, no curves, no PWA, no BLE, no server, no account. Build spec: <code>docs/WEB-TOOL-BUILD-SPEC.md</code>. esptool-js 0.7.1 vendored in <code>vendor/esptool-js/</code> — no CDN.</p>
+  <p>Mock mode is labelled MOCK everywhere it appears. A mock session file is named <code>*-mock.csv</code> and its host reads <code>mock</code>, so it can never be mistaken for a real measurement.</p>
+</footer>
+</main>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
