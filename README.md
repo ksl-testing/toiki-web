@@ -1,8 +1,8 @@
-# Webtool first slice — local staging
+# Toiki Web — first slice (live)
 
-**Status:** staging only. Not pushed anywhere. The public leaf repo + Cloudflare Pages deploy need Kai (repo name, Cloudflare account).
+**Status:** live at https://toiki-web.pages.dev/ — first slice, mock transport. Future pushes to `main` auto-deploy via Cloudflare Pages (static only, no Workers, no database, no login gate).
 
-**Build spec:** `docs/WEB-TOOL-BUILD-SPEC.md` in the repo (PR pending/merged — see that doc).
+**Build spec:** `docs/WEB-TOOL-BUILD-SPEC.md` in ksl-testing/custom-controller (PR #8, merge 6e95919f).
 
 ## What this is
 
