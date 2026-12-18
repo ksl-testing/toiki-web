@@ -131,38 +131,86 @@ function checkBrowser() {
 }
 
 // ---------------------------------------------------------------- bin handling
-function inferLayout(name) {
-  const n = name.toLowerCase();
-  if (n.includes("merged")) return { layout: "merged image", offset: 0x0 };
-  if (n.includes("app") && !n.includes("partition")) return { layout: "app image", offset: 0x10000 };
-  if (n.includes("bootloader")) return { layout: "bootloader (single part)", offset: 0x0 };
-  if (n.includes("partition")) return { layout: "partition table (single part)", offset: 0x8000 };
-  return { layout: "unknown — assumed merged image", offset: 0x0 };
+// Content-based layout detection. Filename alone is unsafe: PlatformIO's
+// app image is literally named firmware.bin and must flash at 0x10000,
+// while a merged image (bootloader+partitions+app) flashes at 0x0.
+// Merged: partition-table magic 0xAA50 (bytes 50 AA) at offset 0x8000.
+// App: ESP image magic 0xE9 at 0, no partition table at 0x8000.
+// Unknown/ambiguous defaults to the safe app offset 0x10000 and requires
+// explicit user confirmation before flashing — never silent 0x0.
+const FLASH_SIZE_BYTES = 4 * 1024 * 1024;
+function validateBin(data, name) {
+  const errors = [], warnings = [];
+  const n = (name || "").toLowerCase();
+  if (!data || data.length === 0) errors.push("file is empty");
+  if (data && data.length > FLASH_SIZE_BYTES) errors.push(`file is ${data.length} bytes, larger than the 4 MB flash`);
+  if (data && data.length > 0 && data[0] !== 0xe9) {
+    errors.push(`first byte 0x${data[0].toString(16)} is not the ESP image magic 0xE9 — not a flashable ESP32 image (partition-table-only and renamed non-bin files are rejected)`);
+  }
+  // Extended image header: chip_id is uint16 LE at offset 12. ESP32-S3 = 9.
+  let chipId = null;
+  if (data && data.length >= 14 && data[0] === 0xe9) {
+    chipId = data[12] | (data[13] << 8);
+    if (chipId !== 9) errors.push(`image chip_id ${chipId} is not ESP32-S3 (9) — wrong target, refusing`);
+  }
+  const hasPartitionTable = !!(data && data.length > 0x8001 && data[0x8000] === 0x50 && data[0x8001] === 0xaa);
+  let layout, offset, needsConfirm = false;
+  if (hasPartitionTable) {
+    layout = "merged image (partition table at 0x8000)"; offset = 0x0;
+    if (n.includes("app") && !n.includes("merged")) { warnings.push("filename suggests app image but content is merged — content wins, offset 0x0"); needsConfirm = true; }
+  } else if (data && data.length > 0x8001) {
+    layout = "app image (no partition table at 0x8000)"; offset = 0x10000;
+    if (n.includes("merged")) { warnings.push("filename says merged but content has no partition table — treating as app image at 0x10000"); needsConfirm = true; }
+  } else {
+    layout = "unknown layout (too small to check partition table) — defaulting to app offset"; offset = 0x10000; needsConfirm = true;
+    warnings.push("layout ambiguous — defaulted to safe app offset 0x10000; confirm before flashing");
+  }
+  return { ok: errors.length === 0, errors, warnings, layout, offset, needsConfirm, chipId };
+}
+// Synchronous MD5 (esptool-js calculateMD5Hash callback is sync; WebCrypto
+// digest is async and cannot serve it). Compact RFC 1321 implementation.
+function md5Hex(bytes) {
+  const S = [7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+  const K = []; for (let i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296);
+  const msg = Array.from(bytes); const bitLen = bytes.length * 8;
+  msg.push(0x80); while (msg.length % 64 !== 56) msg.push(0);
+  for (let i = 0; i < 4; i++) msg.push((bitLen >>> (8 * i)) & 0xff);
+  for (let i = 0; i < 4; i++) msg.push(0);
+  let a0 = 0x67452301, b0 = 0xefcdab89, c0 = 0x98badcfe, d0 = 0x10325476;
+  const rol = (x, c) => (x << c) | (x >>> (32 - c));
+  for (let off = 0; off < msg.length; off += 64) {
+    const M = []; for (let i = 0; i < 16; i++) M[i] = msg[off + 4*i] | (msg[off + 4*i + 1] << 8) | (msg[off + 4*i + 2] << 16) | (msg[off + 4*i + 3] << 24);
+    let A = a0, B = b0, C = c0, D = d0;
+    for (let i = 0; i < 64; i++) {
+      let F, g;
+      if (i < 16) { F = (B & C) | (~B & D); g = i; }
+      else if (i < 32) { F = (D & B) | (~D & C); g = (5*i + 1) % 16; }
+      else if (i < 48) { F = B ^ C ^ D; g = (3*i + 5) % 16; }
+      else { F = C ^ (B | ~D); g = (7*i) % 16; }
+      F = (F + A + K[i] + M[g]) | 0; A = D; D = C; C = B; B = (B + rol(F, S[i])) | 0;
+    }
+    a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+  }
+  return [a0, b0, c0, d0].map((w) => [0,1,2,3].map((i) => ((w >>> (8*i)) & 0xff).toString(16).padStart(2, "0")).join("")).join("");
 }
 async function setBin(file) {
   const data = new Uint8Array(await file.arrayBuffer());
   const hash = await sha256Hex(data);
-  const { layout, offset } = inferLayout(file.name);
-  state.bin = { name: file.name, size: file.size, data, sha256: hash, layout, offset };
+  const v = validateBin(data, file.name);
+  state.bin = { name: file.name, size: file.size, data, sha256: hash, layout: v.layout, offset: v.offset, needsConfirm: v.needsConfirm, valid: v.ok };
   $("binInfo").hidden = false;
   $("binName").textContent = file.name;
   $("binSize").textContent = `${file.size.toLocaleString()} bytes`;
   $("binHash").textContent = hash;
-  $("binLayout").textContent = layout;
-  $("binOffset").value = String(offset);
-  $("flashBtn").disabled = false;
+  $("binLayout").textContent = v.layout;
+  $("binOffset").value = String(v.offset);
+  $("flashBtn").disabled = !v.ok;
   const warn = $("binWarn");
   const commit = $("s-commit").value.trim();
-  if (commit && !file.name.includes(commit.slice(0, 7))) {
-    warn.hidden = false;
-    warn.textContent = `Warning: the session commit is ${commit.slice(0, 7)} but the filename does not contain it. Check this is the right .bin before flashing.`;
-  } else if (layout.startsWith("unknown")) {
-    warn.hidden = false;
-    warn.textContent = "Warning: layout unknown from the filename — assumed merged image at 0x0. If this is an app-only build, flash at 0x10000 instead.";
-  } else {
-    warn.hidden = true;
-  }
-  log(`Bin loaded: ${file.name}, ${file.size} bytes, sha256 ${hash.slice(0, 16)}…`);
+  const msgs = [...v.errors.map((e) => "REJECTED: " + e), ...v.warnings];
+  if (commit && !file.name.includes(commit.slice(0, 7))) msgs.push(`session commit is ${commit.slice(0, 7)} but the filename does not contain it — check this is the right .bin`);
+  if (msgs.length) { warn.hidden = false; warn.textContent = msgs.join(" · "); } else warn.hidden = true;
+  log(v.ok ? `Bin loaded: ${file.name}, ${file.size} bytes, ${v.layout}, offset 0x${v.offset.toString(16)}, sha256 ${hash.slice(0, 16)}…` : `Bin REJECTED: ${file.name} — ${v.errors.join("; ")}`);
   refreshExportState();
 }
 
@@ -241,7 +289,8 @@ function parseLoaderLine(line) {
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 async function flashBin() {
-  if (!state.bin) return;
+  if (!state.bin || state.bin.valid === false) { log("ERROR: no valid bin loaded."); return; }
+  if (state.bin.needsConfirm && !window.confirm(`Layout needs confirmation: ${state.bin.layout}. Flash ${state.bin.name} at 0x${Number($("binOffset").value).toString(16)}?`)) { log("Flash cancelled at layout confirmation."); return; }
   state.flash.cancel = false;
   setFlashState("flashing");
   $("flashProgress").hidden = false;
@@ -260,7 +309,7 @@ async function flashBin() {
     setFlashState("idle");
     log("ERROR flashing: " + (e?.message || e));
     log("Device left in download mode (or mock). Re-flash when ready — hold BOOT, tap RESET, release BOOT if the port is unresponsive.");
-    showDevice({ ...(state.device || { chip: "?", mac: "—" }), verify: "FAILED — " + (e?.message || e) });
+    showDevice({ ...(state.device || { chip: "?", mac: "—" }), verify: "advisory: flash error — " + (e?.message || e) });
   }
   refreshExportState();
 }
@@ -285,6 +334,7 @@ async function realFlash() {
     flashFreq: "keep",
     eraseAll: false,
     compress: true,
+    calculateMD5Hash: (image) => md5Hex(image),
     reportProgress: (fileIndex, written, total) => {
       if (state.flash.cancel) throw new Error("Flash cancelled by user");
       flashProgress(written, total);
@@ -330,8 +380,8 @@ async function verifyAfterFlash() {
       showDevice({ ...(state.device || {}), verify: "OK — boot banner seen; fw version unreported" });
       return true;
     }
-    log("Verify FAILED: no boot banner on CDC within 5 s. Device state unknown — use the recovery steps on the flash panel.");
-    showDevice({ ...(state.device || {}), verify: "FAILED — no boot banner in 5 s" });
+    log("Verify advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
+    showDevice({ ...(state.device || {}), verify: "advisory: no boot banner in 5 s (port may have re-enumerated; flash state unknown)" });
     return false;
   } catch (e) {
     log("Verify error: " + (e?.message || e));
@@ -701,8 +751,16 @@ async function selfTest() {
     state.mode = "mock";
     document.querySelector('input[name="mode"][value="mock"]').checked = true;
     // synthetic bin, no file picker needed
-    const fake = new Uint8Array(65536).map((_, i) => (i * 7 + 3) & 0xff);
-    state.bin = { name: "firmware-abc1234-merged.bin", size: fake.length, data: fake, sha256: await sha256Hex(fake), layout: "merged image", offset: 0x0 };
+    const fake = new Uint8Array(131072).map((_, i) => (i * 7 + 3) & 0xff);
+    fake[0] = 0xe9; fake[12] = 9; fake[13] = 0; fake[0x8000] = 0x50; fake[0x8001] = 0xaa;
+    const fv = validateBin(fake, "firmware-abc1234-merged.bin");
+    ok("merged content detected at 0x0", fv.ok && fv.offset === 0x0, fv.layout);
+    const appFake = new Uint8Array(131072); appFake[0] = 0xe9; appFake[12] = 9;
+    const av = validateBin(appFake, "firmware.bin");
+    ok("PlatformIO firmware.bin app image at 0x10000", av.ok && av.offset === 0x10000, av.layout);
+    ok("non-image rejected", !validateBin(new Uint8Array([1,2,3]), "x.bin").ok);
+    ok("md5 empty vector", md5Hex(new Uint8Array(0)) === "d41d8cd98f00b204e9800998ecf8427e");
+    state.bin = { name: "firmware-abc1234-merged.bin", size: fake.length, data: fake, sha256: await sha256Hex(fake), layout: fv.layout, offset: fv.offset, valid: true };
     $("s-commit").value = "abc1234";
     $("s-host").value = "mock";
     $("s-hw").value = "CFG-001";

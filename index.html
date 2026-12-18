@@ -62,7 +62,7 @@
     </div>
     <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .bin file here or press Enter to browse">
       <p><strong>Drop a .bin here</strong> or <button id="browseBin" class="btn btn-small" type="button">browse…</button></p>
-      <p class="muted">Merged image at <code>0x0</code> is the common path. An <code>app</code> build flashes at <code>0x10000</code>. Nothing is written until you press Flash.</p>
+      <p class="muted">Layout is detected from file content: merged image (partition table present) flashes at <code>0x0</code>; app image such as PlatformIO <code>firmware.bin</code> flashes at <code>0x10000</code>. Invalid or wrong-chip images are rejected. Nothing is written until you press Flash.</p>
       <input id="binFile" type="file" accept=".bin" hidden>
     </div>
     <dl class="bininfo" id="binInfo" hidden>
