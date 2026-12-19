@@ -276,6 +276,11 @@ async function connectAndIdentify() {
       return false;
     }
     state.flash.identified = true;
+    try { const info = port.getInfo?.() || {};
+      if (info.usbVendorId && !$("s-port").value)
+        $("s-port").value = `USB ${info.usbVendorId.toString(16)}:${(info.usbProductId||0).toString(16)}`;
+      $("s-port").dispatchEvent(new Event("input"));
+    } catch (_) {}
     showDevice({ chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported" });
     log(`Device identified: ${chip}. Check the chip and MAC above before flashing.`);
     return true;
@@ -905,6 +910,16 @@ function init() {
   ["s-date", "s-host", "s-commit", "s-hw-custom", "s-note"].forEach((id) =>
     $(id).addEventListener("input", () => { computeSessionId(); refreshExportState(); }));
   $("s-commit").addEventListener("input", () => { if (state.bin) setBin(new File([state.bin.data], state.bin.name)); });
+  const persistIds = ["s-host","s-port","s-commit","s-pio","s-platform","s-hw","s-hw-custom","s-note"];
+  try { const saved = JSON.parse(localStorage.getItem("toiki-session") || "{}");
+    persistIds.forEach((id) => { if (saved[id]) $(id).value = saved[id]; });
+    if ($("s-hw").value === "__custom") $("s-hw-custom-wrap").hidden = false;
+  } catch (_) {}
+  persistIds.forEach((id) => $(id).addEventListener("input", () => {
+    const o = {}; persistIds.forEach((i) => o[i] = $(i).value);
+    try { localStorage.setItem("toiki-session", JSON.stringify(o)); } catch (_) {}
+  }));
+  window.addEventListener("beforeunload", () => { cleanupSerial(); });
   $("m-test").addEventListener("change", () => {
     $("m-duration").value = $("m-test").value === "M-02" ? 60 : 10;
   });
@@ -929,6 +944,7 @@ function init() {
     setFlashState("idle");
     if (!ok) log("Connect failed — see log above.");
   });
+  $("disconnectBtn")?.addEventListener("click", async () => { await cleanupSerial(); showDevice({ chip: "?", mac: "—", features: "—", verify: "disconnected — port released" }); log("Disconnected. Port released; session values kept."); });
   $("flashBtn").addEventListener("click", flashBin);
   $("backupBtn").addEventListener("click", backupFlash);
   $("cancelFlashBtn").addEventListener("click", () => {
