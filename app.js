@@ -241,6 +241,12 @@ function showDevice(dev) {
   $("devVerify").textContent = dev.verify || "not verified yet";
 }
 
+async function cleanupSerial() {
+  try { await state.flash.transport?.disconnect(); } catch (_) {}
+  try { await state.flash.port?.close(); } catch (_) {}
+  state.flash.loader = null; state.flash.transport = null; state.flash.port = null;
+  state.flash.identified = false;
+}
 async function connectAndIdentify() {
   if (state.mode === "mock") {
     log("Mock connect: pretending to find a Feather ESP32-S3.");
@@ -266,14 +272,17 @@ async function connectAndIdentify() {
     const chip = await loader.main();
     if (!chip.includes("ESP32-S3")) {
       log(`ERROR: detected chip is ${chip}, not ESP32-S3. Refusing to flash.`);
-      await transport.disconnect().catch(() => {});
+      await cleanupSerial();
       return false;
     }
+    state.flash.identified = true;
     showDevice({ chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported" });
     log(`Device identified: ${chip}. Check the chip and MAC above before flashing.`);
     return true;
   } catch (e) {
     log("ERROR connecting: " + (e?.message || e));
+    await cleanupSerial();
+    log("Port released. Fix the cause, then Connect again — no page reload needed.");
     return false;
   }
 }
@@ -331,7 +340,7 @@ async function mockFlash() {
 async function realFlash() {
   const loader = state.flash.loader;
   const transport = state.flash.transport;
-  if (!loader || !transport) throw new Error("Not connected — press Connect + identify first.");
+  if (!loader || !transport || !state.flash.identified) throw new Error("Not identified — press Connect + identify first, chip must populate.");
   await loader.writeFlash({
     fileArray: [{ data: state.bin.data, address: Number($("binOffset").value) }],
     flashSize: "keep",
@@ -424,7 +433,7 @@ async function backupFlash() {
     return;
   }
   const loader = state.flash.loader;
-  if (!loader) { log("ERROR: connect + identify first, then backup."); return; }
+  if (!loader || !state.flash.identified) { log("ERROR: connect + identify first (chip must populate), then backup."); return; }
   try {
     setFlashState("flashing");
     const table = await loader.readFlash(0x8000, 0x1000);
@@ -939,6 +948,7 @@ function init() {
   $("dlTraceBtn").addEventListener("click", () => doExport("trace"));
   $("dlJsonBtn").addEventListener("click", () => doExport("json"));
   $("copyCsvBtn").addEventListener("click", () => doExport("copy"));
+  $("copyLogBtn")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
   $("clearLogBtn").addEventListener("click", () => { $("log").textContent = ""; });
 
   if (new URLSearchParams(location.search).has("selftest")) selfTest();
