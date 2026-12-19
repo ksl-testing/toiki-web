@@ -52,6 +52,11 @@ function download(filename, text, mime = "text/plain") {
   a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
+function downloadBytes(filename, bytes, mime = "application/octet-stream") {
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const el = document.createElement("a"); el.href = url; el.download = filename; el.click();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
 function gauss() { // Box-Muller, mean 0, stdev 1
   let u = 0, v = 0;
   while (u === 0) u = Math.random();
@@ -387,6 +392,65 @@ async function verifyAfterFlash() {
     log("Verify error: " + (e?.message || e));
     return false;
   }
+}
+
+
+// ---------------------------------------------------------------- backup
+// Full 4 MB dump is the default backup: app-only cannot undo a merged flash
+// (misses TinyUF2, partition table, NVS, CIRCUITPY files). Partition bounds
+// are parsed from the device table at 0x8000 — ota_0 size differs between
+// stock CircuitPython (2816 KB) and the PlatformIO table (1408 KB), so no
+// fixed size is assumed. Read is read-only; device sits in download mode
+// until hard reset. No same-connection read-after-write (esptool-js 0.7.1
+// issue #273); writeFlash MD5 + boot check remain the post-flash verify.
+function parsePartitionTable(bytes) {
+  const parts = [];
+  for (let off = 0; off + 32 <= bytes.length; off += 32) {
+    const magic = bytes[off] | (bytes[off + 1] << 8);
+    if (magic === 0xffff) break;
+    if (magic !== 0xaa50) continue;
+    const dv = new DataView(bytes.buffer, bytes.byteOffset + off, 32);
+    const name = new TextDecoder().decode(bytes.slice(off + 12, off + 28)).replace(/\0.*$/, "");
+    parts.push({ type: bytes[off + 2], subtype: bytes[off + 3], offset: dv.getUint32(4, true), size: dv.getUint32(8, true), name });
+  }
+  return parts;
+}
+async function backupFlash() {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  if (state.mode === "mock") {
+    const fake = new Uint8Array(4096).fill(0xe9);
+    downloadBytes(`feather-full-flash-backup-${stamp}-mock.bin`, fake);
+    log("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).");
+    return;
+  }
+  const loader = state.flash.loader;
+  if (!loader) { log("ERROR: connect + identify first, then backup."); return; }
+  try {
+    setFlashState("flashing");
+    const table = await loader.readFlash(0x8000, 0x1000);
+    const parts = parsePartitionTable(table);
+    const ota0 = parts.find((p) => p.type === 0 && p.subtype === 0x10);
+    log("Partitions: " + parts.map((p) => `${p.name} @0x${p.offset.toString(16)} ${(p.size / 1024).toFixed(0)}KB`).join(", "));
+    if (ota0) log(`ota_0 app partition: offset 0x${ota0.offset.toString(16)}, size ${ota0.size} bytes.`);
+    const t0 = performance.now();
+    await loader.readFlash(0, 65536);
+    const dt = (performance.now() - t0) / 1000;
+    const est = dt * (FLASH_SIZE_BYTES / 65536);
+    log(`Timing read: 64 KiB in ${dt.toFixed(2)} s; full 4 MB estimate ~${est.toFixed(0)} s.`);
+    if (!window.confirm(`Back up full 4 MB flash? Estimated ~${est.toFixed(0)} s. Device stays in download mode until done.`)) { log("Backup cancelled."); setFlashState("idle"); return; }
+    let got = 0;
+    flashProgress(0, FLASH_SIZE_BYTES);
+    const dump = await loader.readFlash(0, FLASH_SIZE_BYTES, (packet) => { got += packet.length; flashProgress(Math.min(got, FLASH_SIZE_BYTES), FLASH_SIZE_BYTES); });
+    const hash = await sha256Hex(dump);
+    downloadBytes(`feather-full-flash-backup-${stamp}.bin`, dump);
+    download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: state.device?.chip || null, mac: state.device?.mac || null, size: dump.length, sha256: hash, partitions: parts }, null, 2), "application/json");
+    log(`Backup done: ${dump.length} bytes, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
+    await loader.after("hard_reset");
+    await state.flash.transport.disconnect().catch(() => {});
+    log("Hard-reset into app. Reconnect before flashing (fresh connection).");
+  } catch (e) {
+    log("ERROR backup: " + (e?.message || e));
+  } finally { setFlashState("idle"); }
 }
 
 // ---------------------------------------------------------------- measure
@@ -759,6 +823,11 @@ async function selfTest() {
     const av = validateBin(appFake, "firmware.bin");
     ok("PlatformIO firmware.bin app image at 0x10000", av.ok && av.offset === 0x10000, av.layout);
     ok("non-image rejected", !validateBin(new Uint8Array([1,2,3]), "x.bin").ok);
+    const pt = new Uint8Array(96).fill(0xff);
+    const putPart = (i, type, subtype, off, size, name) => { const o = i * 32; pt[o] = 0x50; pt[o+1] = 0xaa; pt[o+2] = type; pt[o+3] = subtype; const dv = new DataView(pt.buffer); dv.setUint32(o+4, off, true); dv.setUint32(o+8, size, true); pt.set(new TextEncoder().encode(name), o+12); };
+    putPart(0, 0, 0x10, 0x10000, 0x2c0000, "ota_0"); putPart(1, 1, 0x81, 0x310000, 0xf0000, "ffat");
+    const parts = parsePartitionTable(pt);
+    ok("partition table parse ota_0 bounds", parts.length === 2 && parts[0].offset === 0x10000 && parts[0].size === 0x2c0000 && parts[0].name === "ota_0");
     ok("md5 empty vector", md5Hex(new Uint8Array(0)) === "d41d8cd98f00b204e9800998ecf8427e");
     state.bin = { name: "firmware-abc1234-merged.bin", size: fake.length, data: fake, sha256: await sha256Hex(fake), layout: fv.layout, offset: fv.offset, valid: true };
     $("s-commit").value = "abc1234";
@@ -852,6 +921,7 @@ function init() {
     if (!ok) log("Connect failed — see log above.");
   });
   $("flashBtn").addEventListener("click", flashBin);
+  $("backupBtn").addEventListener("click", backupFlash);
   $("cancelFlashBtn").addEventListener("click", () => {
     state.flash.cancel = true;
     log("Cancel requested — aborting flash…");
