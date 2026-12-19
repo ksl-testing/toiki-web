@@ -17,8 +17,10 @@ const state = {
   sessionId: "",
   sessionSuffix: session4(),
   bin: null, // { name, size, data: Uint8Array, sha256, layout, offset }
-  device: null, // { chip, mac, features, fwVersion }
-  flash: { status: "idle", cancel: false, port: null, transport: null },
+  device: null, // active device snapshot { chip, mac, features, fwVersion, verify }
+  devices: [], // connected rows: { id, kind, chip, mac, features, verify, fwVersion, port, transport, loader, identified, portLabel }
+  activeDeviceId: null,
+  flash: { status: "idle", cancel: false },
   measuring: false,
   measureTimer: null,
   trace: [], // { t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc, tube_mm, vent_mm }
@@ -98,41 +100,84 @@ function hardwareBuildId() {
   if (sel === "__custom") return $("s-hw-custom").value.trim();
   return sel;
 }
+function setActionDisabled(el, disabled) {
+  if (!el) return;
+  el.setAttribute("aria-disabled", disabled ? "true" : "false");
+  el.classList.toggle("is-disabled", !!disabled);
+}
+function actionDisabled(el) {
+  return !!el && el.getAttribute("aria-disabled") === "true";
+}
 function refreshExportState() {
   const missing = [];
-  if (!state.bin) missing.push("a .bin (flash panel)");
-  if (!hardwareBuildId()) missing.push("hardware build id (session panel)");
+  if (!state.bin || state.bin.valid === false) missing.push("a valid .bin (flash panel)");
+  if (!hardwareBuildId()) missing.push("a hardware build id (session panel)");
   if (state.stops.length === 0) missing.push("at least one completed measurement");
   const ok = missing.length === 0;
-  for (const id of ["dlCsvBtn", "dlTraceBtn", "dlJsonBtn", "copyCsvBtn"]) $(id).disabled = !ok;
-  const w = $("exportWarn");
-  if (!ok) {
-    w.hidden = false;
-    w.textContent = "Export is disabled until: " + missing.join("; ") + ".";
-  } else {
-    w.hidden = true;
+  const reason = "Export is disabled until: " + missing.join("; ") + ".";
+  const helps = {
+    dlCsvBtn: ok ? "Download the session CSV: schema v2, 20 columns, one row per metric with session identity on every row." : reason,
+    dlTraceBtn: ok ? "Download the raw sample trace CSV for each completed measurement stop." : reason,
+    dlJsonBtn: ok ? "Download the structured session JSON: identity, stops, metrics and trace file names." : reason,
+    copyCsvBtn: ok ? "Copy the session CSV text to the clipboard." : reason,
+  };
+  for (const [id, help] of Object.entries(helps)) {
+    const el = $(id);
+    if (!el) continue;
+    setActionDisabled(el, !ok);
+    el.dataset.help = help;
   }
 }
 
 // ---------------------------------------------------------------- browser support
 function checkBrowser() {
-  const pill = $("serialSupport");
   const notice = $("browserNotice");
-  if ("serial" in navigator) {
-    pill.textContent = "WebSerial available";
-    pill.className = "pill pill-ok";
-  } else {
-    pill.textContent = "no WebSerial in this browser";
-    pill.className = "pill pill-warn";
-    notice.hidden = false;
-    notice.textContent = "This browser cannot talk to the device: WebSerial works in Chrome, Edge, Firefox 151 desktop, and Chrome Android 148. Safari does not support it. Mock mode still works — pick a browser above to flash real hardware.";
+  const problems = [];
+  if (!("serial" in navigator)) {
+    problems.push("This browser cannot talk to the device: WebSerial works in Chrome, Edge, Firefox 151 desktop, and Chrome Android 148. Safari does not support it. Mock mode still works — pick a supported browser to flash real hardware.");
     log("No WebSerial in this browser (Safari or an old build). Mock mode only.");
   }
   if (!window.isSecureContext) {
-    notice.hidden = false;
-    notice.textContent = "Not a secure context: WebSerial needs https:// or http://localhost. Serve this folder with python3 -m http.server instead of opening the file directly.";
+    problems.push("Not a secure context: WebSerial needs https:// or http://localhost. Serve this folder with node serve.mjs (or python -m http.server) instead of opening the file directly.");
     log("Not a secure context — WebSerial unavailable.");
   }
+  if (problems.length) {
+    notice.hidden = false;
+    notice.textContent = problems.join(" ");
+  }
+}
+
+function updateConnectControl() {
+  const btn = $("connectBtn");
+  if (!btn) return;
+  const label = btn.querySelector(".btn-label");
+  const text = state.mode === "mock" ? "Connect mock device" : "Connect + identify device";
+  if (label) label.textContent = text; else btn.textContent = text;
+  btn.dataset.help = state.mode === "mock"
+    ? "Adds a simulated Feather ESP32-S3 so the full flash, measure and export flow can run without hardware. Files are marked -mock."
+    : "Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port. Use × on a connected device row to release its port.";
+}
+function applyMode(mode, { logIt = true } = {}) {
+  state.mode = mode === "mock" ? "mock" : "serial";
+  const sw = $("modeSwitch");
+  if (sw) sw.setAttribute("aria-checked", state.mode === "serial" ? "true" : "false");
+  if (state.mode === "mock") {
+    $("s-host").value = "mock";
+  } else {
+    if ($("s-host").value === "mock") $("s-host").value = "";
+    if ($("s-port").value === "mock") { $("s-port").value = ""; $("s-port").dispatchEvent(new Event("input")); }
+  }
+  updateConnectControl();
+  const prep = $("connectPrep");
+  if (prep) prep.hidden = state.mode === "mock";
+  const preferred = state.mode === "mock"
+    ? state.devices.find((d) => d.kind === "mock")
+    : ((activeDevice()?.kind === "real" ? activeDevice() : state.devices.find((d) => d.kind === "real")));
+  if (preferred && preferred.id !== state.activeDeviceId) setActiveDevice(preferred.id);
+  else { renderDevices(); refreshFlashControls(); }
+  computeSessionId();
+  refreshExportState();
+  if (logIt) log("Mode: " + state.mode + ".");
 }
 
 // ---------------------------------------------------------------- bin handling
@@ -209,22 +254,62 @@ async function setBin(file) {
   $("binHash").textContent = hash;
   $("binLayout").textContent = v.layout;
   $("binOffset").value = String(v.offset);
-  $("flashBtn").disabled = !v.ok;
+  const binPill = $("binPill");
+  if (binPill) { binPill.textContent = v.ok ? "image loaded" : "rejected"; binPill.className = "pill " + (v.ok ? "pill-ok" : "pill-warn"); }
   const warn = $("binWarn");
   const commit = $("s-commit").value.trim();
   const msgs = [...v.errors.map((e) => "REJECTED: " + e), ...v.warnings];
   if (commit && !file.name.includes(commit.slice(0, 7))) msgs.push(`session commit is ${commit.slice(0, 7)} but the filename does not contain it — check this is the right .bin`);
   if (msgs.length) { warn.hidden = false; warn.textContent = msgs.join(" · "); } else warn.hidden = true;
   log(v.ok ? `Bin loaded: ${file.name}, ${file.size} bytes, ${v.layout}, offset 0x${v.offset.toString(16)}, sha256 ${hash.slice(0, 16)}…` : `Bin REJECTED: ${file.name} — ${v.errors.join("; ")}`);
+  refreshFlashControls();
   refreshExportState();
 }
 
 // ---------------------------------------------------------------- flash
+function refreshFlashControls() {
+  const status = state.flash.status || "idle";
+  const busy = status !== "idle";
+  const dev = activeDevice();
+  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified);
+  setActionDisabled($("flashBtn"), busy || !state.bin || state.bin.valid === false || !ready);
+  setActionDisabled($("backupBtn"), busy || !ready);
+  $("cancelFlashBtn").disabled = status !== "flashing";
+  $("connectBtn").disabled = status === "flashing" || status === "connecting";
+  const ms = $("modeSwitch"); if (ms) ms.disabled = status === "flashing";
+  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing"; });
+  updateActionHelpers();
+}
+function updateActionHelpers() {
+  const status = state.flash.status || "idle";
+  const dev = activeDevice();
+  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified);
+  const busyText = "Busy — wait for the current operation to finish or cancel it.";
+  const connectNeed = state.mode === "mock" ? "Press Connect mock device first." : "Connect + identify the Feather in download mode first.";
+  updateConnectControl();
+  const backup = $("backupBtn");
+  if (backup) backup.dataset.help = status !== "idle"
+    ? busyText
+    : !ready ? connectNeed + " Backup holds the port for the read and saves the full 4 MB flash plus metadata JSON."
+    : "Reads the full 4 MB flash and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.";
+  const flash = $("flashBtn");
+  if (flash) {
+    const offset = Number($("binOffset")?.value || 0).toString(16);
+    let text;
+    if (status !== "idle") text = busyText;
+    else if (!state.bin || state.bin.valid === false) {
+      text = state.bin && state.bin.valid === false
+        ? "The loaded .bin was rejected — drop a valid ESP32-S3 .bin in the Firmware image box first."
+        : "Load a valid .bin in the Firmware image box first.";
+      if (!ready) text += " " + connectNeed;
+    } else if (!ready) text = connectNeed;
+    else text = `Writes ${state.bin.name} at 0x${offset}. Nothing is written until you press Flash; the device is checked for a boot banner afterwards.`;
+    flash.dataset.help = text;
+  }
+}
 function setFlashState(status) {
   state.flash.status = status;
-  $("flashBtn").disabled = status !== "idle" || !state.bin;
-  $("cancelFlashBtn").disabled = !(status === "flashing");
-  $("connectBtn").disabled = status === "flashing" || status === "connecting";
+  refreshFlashControls();
 }
 function flashProgress(written, total) {
   const pct = total ? Math.round((written / total) * 100) : 0;
@@ -232,104 +317,188 @@ function flashProgress(written, total) {
   $("flashBar").style.width = pct + "%";
   $("flashPct").textContent = `${pct}% (${written.toLocaleString()} / ${total.toLocaleString()} bytes)`;
 }
-function showDevice(dev) {
-  state.device = dev;
-  $("devInfo").hidden = false;
-  $("devChip").textContent = dev.chip;
-  $("devMac").textContent = dev.mac || "—";
-  $("devFeatures").textContent = dev.features || "—";
-  $("devVerify").textContent = dev.verify || "not verified yet";
+function activeDevice() {
+  return state.devices.find((d) => d.id === state.activeDeviceId) || null;
 }
-
+function deviceSnapshot(d) {
+  return d ? { chip: d.chip, mac: d.mac, features: d.features, fwVersion: d.fwVersion || "unreported", verify: d.verify || "No flash yet" } : null;
+}
+function renderDevices() {
+  const tbody = $("devRows");
+  if (!tbody) return;
+  tbody.textContent = "";
+  const count = $("devCount");
+  if (count) count.textContent = String(state.devices.length);
+  const wrap = tbody.closest(".table-wrap");
+  if (wrap) wrap.hidden = state.devices.length === 0;
+  const empty = $("devEmpty");
+  if (empty) {
+    empty.hidden = state.devices.length > 0;
+    empty.textContent = state.mode === "mock" ? "No mock device connected." : "No device connected.";
+  }
+  for (const d of state.devices) {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("active", d.id === state.activeDeviceId);
+    const tdUse = document.createElement("td");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "activeDevice";
+    radio.checked = d.id === state.activeDeviceId;
+    radio.setAttribute("aria-label", "Use " + d.chip + " for flash and backup");
+    radio.addEventListener("change", () => { if (radio.checked) setActiveDevice(d.id); });
+    tdUse.appendChild(radio);
+    const tdDev = document.createElement("td");
+    const nameLine = document.createElement("div");
+    nameLine.className = "dev-name";
+    const nm = document.createElement("strong"); nm.textContent = d.chip || "—"; nameLine.appendChild(nm);
+    if (d.kind === "mock") { const p = document.createElement("span"); p.className = "pill pill-mock"; p.textContent = "MOCK"; nameLine.appendChild(p); }
+    const feat = document.createElement("div"); feat.className = "dev-sub"; feat.textContent = d.features || "—";
+    tdDev.appendChild(nameLine); tdDev.appendChild(feat);
+    const mk = (txt, cls) => { const td = document.createElement("td"); if (cls) td.className = cls; td.textContent = txt ?? "—"; return td; };
+    const tdAct = document.createElement("td");
+    const x = document.createElement("button");
+    x.type = "button"; x.className = "x-btn"; x.textContent = "×";
+    x.title = "Disconnect / release port";
+    x.setAttribute("aria-label", "Disconnect " + d.chip);
+    x.addEventListener("click", (e) => { e.stopPropagation(); disconnectDevice(d.id); });
+    tdAct.appendChild(x);
+    tr.append(tdUse, tdDev, mk(d.portLabel || "—"), mk(d.mac || "—", "mono"), mk(d.verify || "No flash yet"), tdAct);
+    tbody.appendChild(tr);
+  }
+  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = state.flash.status === "flashing"; });
+}
+function syncActiveDevice() {
+  const d = activeDevice();
+  state.device = deviceSnapshot(d);
+  renderDevices();
+  refreshFlashControls();
+}
+function setActiveDevice(id) {
+  state.activeDeviceId = state.devices.some((d) => d.id === id) ? id : null;
+  syncActiveDevice();
+}
+function updateDevice(id, patch) {
+  const d = state.devices.find((x) => x.id === id);
+  if (!d) return;
+  Object.assign(d, patch);
+  if (d.id === state.activeDeviceId) state.device = deviceSnapshot(d);
+  renderDevices();
+  refreshFlashControls();
+}
+async function closePort(port, transport) {
+  const race = (pr) => Promise.race([pr.catch(() => {}), sleep(1500)]);
+  try { await race(transport?.disconnect() || Promise.resolve()); } catch (_) {}
+  try { await race(port?.close() || Promise.resolve()); } catch (_) {}
+}
+async function disconnectDevice(id, { logIt = true } = {}) {
+  const d = state.devices.find((x) => x.id === id);
+  if (!d || d._disconnecting) return;
+  d._disconnecting = true;
+  await closePort(d.port, d.transport);
+  d.loader = null; d.transport = null; d.port = null; d.identified = false;
+  const idx = state.devices.indexOf(d);
+  if (idx >= 0) state.devices.splice(idx, 1);
+  if (state.activeDeviceId === id) {
+    const next = state.devices[state.devices.length - 1] || null;
+    state.activeDeviceId = next ? next.id : null;
+  }
+  syncActiveDevice();
+  if (logIt) log(d.kind === "mock" ? `Disconnected ${d.chip}.` : `Disconnected ${d.chip} — port released.`);
+}
 async function cleanupSerial() {
-  const race = (pr) => Promise.race([pr, sleep(1500)]);
-  try { await race(state.flash.transport?.disconnect() || Promise.resolve()); } catch (_) {}
-  try { await race(state.flash.port?.close() || Promise.resolve()); } catch (_) {}
-  state.flash.loader = null; state.flash.transport = null; state.flash.port = null;
-  state.flash.identified = false;
+  for (const d of [...state.devices]) await disconnectDevice(d.id, { logIt: false });
 }
 async function connectAndIdentify() {
   if (state.mode === "mock") {
+    const existing = state.devices.find((d) => d.kind === "mock");
+    if (existing) { setActiveDevice(existing.id); log("Mock device already connected."); return true; }
     log("Mock connect: pretending to find a Feather ESP32-S3.");
     await sleep(300);
-    showDevice({ chip: "ESP32-S3 (mock)", mac: "24:6F:28:AA:BB:CC", features: "WiFi, BLE (mock)", fwVersion: "unreported" });
+    const dev = { id: uuid(), kind: "mock", chip: "ESP32-S3 (mock)", mac: "24:6F:28:AA:BB:CC", features: "WiFi, BLE (mock)", fwVersion: "unreported", verify: "No flash yet", portLabel: "MOCK", port: null, transport: null, loader: null, identified: true };
+    state.devices.push(dev);
+    if (!$("s-port").value) { $("s-port").value = "mock"; $("s-port").dispatchEvent(new Event("input")); }
+    setActiveDevice(dev.id);
     log("Mock device identified: ESP32-S3 (mock), MAC 24:6F:28:AA:BB:CC.");
     return true;
   }
   if (!("serial" in navigator)) { log("ERROR: no WebSerial in this browser."); return false; }
+  let port = null, transport = null;
   try {
-    const port = await navigator.serial.requestPort();
-    const transport = new Transport(port, false);
-    state.flash.port = port;
-    state.flash.transport = transport;
-    await transport.connect(115200);
+    state.pendingDevice = {};
+    port = await navigator.serial.requestPort();
+    const duplicate = state.devices.find((d) => d.port === port);
+    if (duplicate) { setActiveDevice(duplicate.id); log("That port is already in the connected devices list — made its row active."); return true; }
+    transport = new Transport(port, false);
+    // loader.main() opens the port itself (openAndSync -> transport.connect -> port.open).
+    // Opening it here first makes the second port.open() throw InvalidStateError.
     const terminal = {
       clean: () => {},
       writeLine: (d) => { log("[loader] " + d); parseLoaderLine(d); },
       write: (d) => { log("[loader] " + d); parseLoaderLine(d); },
     };
     const loader = new ESPLoader({ transport, baudrate: 115200, terminal });
-    state.flash.loader = loader;
     const chip = await loader.main();
     if (!chip.includes("ESP32-S3")) {
       log(`ERROR: detected chip is ${chip}, not ESP32-S3. Refusing to flash.`);
-      await cleanupSerial();
+      await closePort(port, transport);
       return false;
     }
-    state.flash.identified = true;
+    let portLabel = "USB serial";
     try { const info = port.getInfo?.() || {};
-      if (info.usbVendorId && !$("s-port").value)
-        $("s-port").value = `USB ${info.usbVendorId.toString(16)}:${(info.usbProductId||0).toString(16)}`;
-      $("s-port").dispatchEvent(new Event("input"));
+      if (info.usbVendorId) portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`;
     } catch (_) {}
-    showDevice({ chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported" });
-    log(`Device identified: ${chip}. Check the chip and MAC above before flashing.`);
+    const dev = { id: uuid(), kind: "real", chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported", verify: "No flash yet", portLabel, port, transport, loader, identified: true };
+    state.devices.push(dev);
+    if (!$("s-port").value) { $("s-port").value = portLabel; $("s-port").dispatchEvent(new Event("input")); }
+    setActiveDevice(dev.id);
+    log(`Device identified: ${chip}, MAC ${dev.mac}. If that is not the board you connected, press × to release the port.`);
     return true;
   } catch (e) {
-    log("ERROR connecting [" + (e?.name || "?") + "]: " + (e?.message || e) + (e?.name === "InvalidStateError" ? " — port already open in this browser; close other toiki tabs, refresh, retry." : e?.name === "NetworkError" ? " — OS refused; another app/process holds the COM port." : ""));
-    await cleanupSerial();
+    log("ERROR connecting [" + (e?.name || "?") + "]: " + (e?.message || e) + (e?.name === "InvalidStateError" ? " — port already open in this browser profile; close other toiki tabs/pages, reload this page, then retry." : e?.name === "NetworkError" ? " — OS refused; another app/process holds the COM port." : ""));
+    const partial = state.pendingDevice || {};
+    if (partial.chip) log(`Loader saw ${partial.chip}${partial.mac ? " (MAC " + partial.mac + ")" : ""} before the connect failed.`);
+    if (port) await closePort(port, transport);
     log("Port released. Fix the cause, then Connect again — no page reload needed.");
     return false;
   }
 }
 function parseLoaderLine(line) {
-  // main() logs MAC/features before showDevice() runs, so stash them first.
+  // main() logs chip/MAC/features before returning; stash them first.
   state.pendingDevice = state.pendingDevice || {};
+  const c = /Chip is\s*(.+)/.exec(line);
+  if (c) state.pendingDevice.chip = c[1].trim();
   const m = /MAC:\s*([0-9A-Fa-f:]{17})/.exec(line);
-  if (m) {
-    state.pendingDevice.mac = m[1];
-    if (state.device) { state.device.mac = m[1]; $("devMac").textContent = m[1]; }
-  }
+  if (m) state.pendingDevice.mac = m[1];
   const f = /Features:\s*(.+)/.exec(line);
-  if (f) {
-    state.pendingDevice.features = f[1].trim();
-    if (state.device) { state.device.features = f[1].trim(); $("devFeatures").textContent = f[1].trim(); }
-  }
+  if (f) state.pendingDevice.features = f[1].trim();
 }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 async function flashBin() {
   if (!state.bin || state.bin.valid === false) { log("ERROR: no valid bin loaded."); return; }
+  if (state.mode !== "mock") {
+    const dev = activeDevice();
+    if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader || !dev.transport) { log("ERROR: connect + identify a device first."); return; }
+  }
   if (state.bin.needsConfirm && !window.confirm(`Layout needs confirmation: ${state.bin.layout}. Flash ${state.bin.name} at 0x${Number($("binOffset").value).toString(16)}?`)) { log("Flash cancelled at layout confirmation."); return; }
   state.flash.cancel = false;
   setFlashState("flashing");
   $("flashProgress").hidden = false;
   flashProgress(0, state.bin.size);
   log(`Flashing ${state.bin.name} at 0x${Number($("binOffset").value).toString(16)} (${state.bin.size} bytes)…`);
+  const targetId = activeDevice()?.id || null;
   try {
-    if (state.mode === "mock") {
-      await mockFlash();
-    } else {
-      await realFlash();
-    }
+    if (state.mode === "mock") await mockFlash();
+    else await realFlash();
     if (state.flash.cancel) throw new Error("Flash cancelled by user");
     setFlashState("idle");
-    await verifyAfterFlash();
+    await verifyAfterFlash(targetId);
+    if (targetId) await disconnectDevice(targetId);
   } catch (e) {
     setFlashState("idle");
     log("ERROR flashing: " + (e?.message || e));
-    log("Device left in download mode (or mock). Re-flash when ready — hold BOOT, tap RESET, release BOOT if the port is unresponsive.");
-    showDevice({ ...(state.device || { chip: "?", mac: "—" }), verify: "advisory: flash error — " + (e?.message || e) });
+    if (targetId) await disconnectDevice(targetId, { logIt: false });
+    log("Port released; device left in download mode. Reconnect + identify before re-flashing — hold BOOT, tap RESET, release BOOT if the port is unresponsive.");
   }
   refreshExportState();
 }
@@ -344,9 +513,10 @@ async function mockFlash() {
   log("Mock flash complete (simulated write + MD5 check).");
 }
 async function realFlash() {
-  const loader = state.flash.loader;
-  const transport = state.flash.transport;
-  if (!loader || !transport || !state.flash.identified) throw new Error("Not identified — press Connect + identify first, chip must populate.");
+  const dev = activeDevice();
+  const loader = dev?.loader;
+  const transport = dev?.transport;
+  if (!dev || dev.kind !== "real" || !loader || !transport || !dev.identified) throw new Error("Not identified — press Connect + identify first, chip must populate.");
   await loader.writeFlash({
     fileArray: [{ data: state.bin.data, address: Number($("binOffset").value) }],
     flashSize: "keep",
@@ -364,16 +534,17 @@ async function realFlash() {
   await loader.after("hard_reset");
   await transport.disconnect().catch(() => {});
 }
-async function verifyAfterFlash() {
+async function verifyAfterFlash(targetId = state.activeDeviceId) {
+  const dev = state.devices.find((d) => d.id === targetId) || null;
   if (state.mode === "mock") {
     await sleep(400);
-    log("Mock verify: boot banner seen — === Custom Controller — 02 BMP585 breath === (mock).");
-    showDevice({ ...(state.device || {}), verify: "OK — boot banner seen (mock); fw version unreported" });
-    log("Verify OK (mock). Firmware version is unreported until the firmware answers hello (FW-08).");
+    log("After-flash check (mock): boot banner seen — === Custom Controller — 02 BMP585 breath === (mock).");
+    if (dev) updateDevice(dev.id, { verify: "Boot banner seen (mock)" });
+    log("After-flash check OK (mock). Firmware version is unreported until the firmware answers hello (FW-08).");
     return true;
   }
-  const port = state.flash.port;
-  if (!port) { log("Verify skipped: no port held."); return false; }
+  const port = dev?.port;
+  if (!port) { log("After-flash check skipped: no port held."); return false; }
   try {
     await port.open({ baudRate: 115200 });
     const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
@@ -396,19 +567,19 @@ async function verifyAfterFlash() {
     }
     await port.close().catch(() => {});
     if (ok) {
-      log("Verify OK: boot banner seen on CDC after flash.");
-      showDevice({ ...(state.device || {}), verify: "OK — boot banner seen; fw version unreported" });
+      log("After-flash check: boot banner seen on CDC.");
+      if (dev) updateDevice(dev.id, { verify: "Boot banner seen" });
       return true;
     }
-    log("Verify advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
-    showDevice({ ...(state.device || {}), verify: "advisory: no boot banner in 5 s (port may have re-enumerated; flash state unknown)" });
+    log("After-flash check advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
+    if (dev) updateDevice(dev.id, { verify: "No banner in 5 s (advisory)" });
     return false;
   } catch (e) {
-    log("Verify error: " + (e?.message || e));
+    log("After-flash check error: " + (e?.message || e));
+    if (dev) updateDevice(dev.id, { verify: "Check error — " + (e?.message || e) });
     return false;
   }
 }
-
 
 // ---------------------------------------------------------------- backup
 // Full 4 MB dump is the default backup: app-only cannot undo a merged flash
@@ -425,7 +596,9 @@ function parsePartitionTable(bytes) {
     if (magic === 0xffff) break;
     if (magic !== 0xaa50) continue;
     const dv = new DataView(bytes.buffer, bytes.byteOffset + off, 32);
-    const name = new TextDecoder().decode(bytes.slice(off + 12, off + 28)).replace(/\0.*$/, "");
+    const rawName = bytes.slice(off + 12, off + 28);
+    const end = rawName.findIndex((b) => b === 0 || b === 0xff);
+    const name = new TextDecoder().decode(rawName.slice(0, end < 0 ? rawName.length : end));
     parts.push({ type: bytes[off + 2], subtype: bytes[off + 3], offset: dv.getUint32(4, true), size: dv.getUint32(8, true), name });
   }
   return parts;
@@ -438,33 +611,35 @@ async function backupFlash() {
     log("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).");
     return;
   }
-  const loader = state.flash.loader;
-  if (!loader || !state.flash.identified) { log("ERROR: connect + identify first (chip must populate), then backup."); return; }
+  const dev = activeDevice();
+  if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: connect + identify a real device first (chip must populate), then backup."); return; }
+  const loader = dev.loader;
   try {
     setFlashState("flashing");
-    const table = await loader.readFlash(0x8000, 0x1000);
-    const parts = parsePartitionTable(table);
-    const ota0 = parts.find((p) => p.type === 0 && p.subtype === 0x10);
-    log("Partitions: " + parts.map((p) => `${p.name} @0x${p.offset.toString(16)} ${(p.size / 1024).toFixed(0)}KB`).join(", "));
-    if (ota0) log(`ota_0 app partition: offset 0x${ota0.offset.toString(16)}, size ${ota0.size} bytes.`);
-    const t0 = performance.now();
-    await loader.readFlash(0, 65536);
-    const dt = (performance.now() - t0) / 1000;
-    const est = dt * (FLASH_SIZE_BYTES / 65536);
-    log(`Timing read: 64 KiB in ${dt.toFixed(2)} s; full 4 MB estimate ~${est.toFixed(0)} s.`);
-    if (!window.confirm(`Back up full 4 MB flash? Estimated ~${est.toFixed(0)} s. Device stays in download mode until done.`)) { log("Backup cancelled."); setFlashState("idle"); return; }
+    if (!window.confirm("Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug.")) { log("Backup cancelled."); setFlashState("idle"); return; }
     let got = 0;
     flashProgress(0, FLASH_SIZE_BYTES);
+    const t0 = performance.now();
+    // Single readFlash only: esptool-js 0.7.1 leaves the stub 16-byte digest unread after each
+    // read (issue #273), so a second read on the same connection can start with stale bytes.
     const dump = await loader.readFlash(0, FLASH_SIZE_BYTES, (packet) => { got += packet.length; flashProgress(Math.min(got, FLASH_SIZE_BYTES), FLASH_SIZE_BYTES); });
+    const dt = (performance.now() - t0) / 1000;
+    const parts = parsePartitionTable(dump.subarray(0x8000, 0x9000));
+    const ota0 = parts.find((p) => p.type === 0 && p.subtype === 0x10) || null;
+    log(`Full read done in ${dt.toFixed(1)} s. Partitions: ` + parts.map((p) => `${p.name} @0x${p.offset.toString(16)} ${(p.size / 1024).toFixed(0)}KB`).join(", "));
+    if (ota0) log(`ota_0 app partition: offset 0x${ota0.offset.toString(16)}, size ${ota0.size} bytes.`);
+    else log("WARNING: no ota_0 app partition (type 0, subtype 0x10) found at 0x8000 — inspect the dump before flashing.");
     const hash = await sha256Hex(dump);
     downloadBytes(`feather-full-flash-backup-${stamp}.bin`, dump);
-    download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: state.device?.chip || null, mac: state.device?.mac || null, size: dump.length, sha256: hash, partitions: parts }, null, 2), "application/json");
+    download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: dev.chip || null, mac: dev.mac || null, size: dump.length, sha256: hash, read_seconds: Number(dt.toFixed(1)), partitions: parts, ota_0: ota0 }, null, 2), "application/json");
     log(`Backup done: ${dump.length} bytes, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
-    await loader.after("hard_reset");
-    await state.flash.transport.disconnect().catch(() => {});
+    await loader.after("hard_reset").catch(() => {});
+    await disconnectDevice(dev.id);
     log("Hard-reset into app. Reconnect before flashing (fresh connection).");
   } catch (e) {
     log("ERROR backup: " + (e?.message || e));
+    await disconnectDevice(dev.id, { logIt: false });
+    log("Port released. Reconnect + identify before retrying the backup.");
   } finally { setFlashState("idle"); }
 }
 
@@ -797,6 +972,10 @@ function sessionJson() {
   }, null, 2);
 }
 function doExport(kind) {
+  if (!state.bin || state.bin.valid === false || !hardwareBuildId() || state.stops.length === 0) {
+    log("ERROR: export needs a valid .bin, a hardware build id, and at least one completed measurement.");
+    return;
+  }
   const { text, rows } = sessionCsv();
   const problems = validateCsv(text);
   if (problems.length) {
@@ -827,8 +1006,7 @@ async function selfTest() {
   box.hidden = false;
   window.addEventListener("error", (e) => out.push("FAIL window error: " + e.message));
   try {
-    state.mode = "mock";
-    document.querySelector('input[name="mode"][value="mock"]').checked = true;
+    applyMode("mock", { logIt: false });
     // synthetic bin, no file picker needed
     const fake = new Uint8Array(131072).map((_, i) => (i * 7 + 3) & 0xff);
     fake[0] = 0xe9; fake[12] = 9; fake[13] = 0; fake[0x8000] = 0x50; fake[0x8001] = 0xaa;
@@ -888,22 +1066,18 @@ async function selfTest() {
 function init() {
   const today = new Date();
   $("s-date").value = today.toISOString().slice(0, 10);
-  $("s-host").value = "mock";
+  $("s-host").value = state.mode === "mock" ? "mock" : "";
   computeSessionId();
   checkBrowser();
   drawChart();
+  renderDevices();
+  refreshFlashControls();
   refreshExportState();
   log("Loaded. Mode: real device.");
 
-  document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
-    state.mode = r.value;
-    const badge = $("modeBadge");
-    if (state.mode === "mock") { badge.textContent = "MOCK — no hardware"; badge.className = "pill pill-mock"; $("s-host").value = "mock"; }
-    else { badge.textContent = "REAL DEVICE — WebSerial"; badge.className = "pill pill-ok"; $("s-host").value = ""; }
-    computeSessionId();
-    refreshExportState();
-    log("Mode: " + state.mode + ".");
-  }));
+  $("modeSwitch").addEventListener("click", () => {
+    applyMode(state.mode === "serial" ? "mock" : "serial");
+  });
   $("s-hw").addEventListener("change", () => {
     $("s-hw-custom-wrap").hidden = $("s-hw").value !== "__custom";
     refreshExportState();
@@ -948,9 +1122,9 @@ function init() {
     setFlashState("idle");
     if (!ok) log("Connect failed — see log above.");
   });
-  $("disconnectBtn")?.addEventListener("click", async () => { await cleanupSerial(); showDevice({ chip: "?", mac: "—", features: "—", verify: "disconnected — port released" }); log("Disconnected. Port released; session values kept."); });
-  $("flashBtn").addEventListener("click", flashBin);
-  $("backupBtn").addEventListener("click", backupFlash);
+  $("binOffset").addEventListener("change", refreshFlashControls);
+  $("flashBtn").addEventListener("click", () => { if (actionDisabled($("flashBtn"))) return; flashBin(); });
+  $("backupBtn").addEventListener("click", () => { if (actionDisabled($("backupBtn"))) return; backupFlash(); });
   $("cancelFlashBtn").addEventListener("click", () => {
     state.flash.cancel = true;
     log("Cancel requested — aborting flash…");
@@ -964,23 +1138,146 @@ function init() {
       finishMeasure($("m-test").value);
     }
   });
-  $("dlCsvBtn").addEventListener("click", () => doExport("csv"));
-  $("dlTraceBtn").addEventListener("click", () => doExport("trace"));
-  $("dlJsonBtn").addEventListener("click", () => doExport("json"));
-  $("copyCsvBtn").addEventListener("click", () => doExport("copy"));
+  $("dlCsvBtn").addEventListener("click", () => { if (actionDisabled($("dlCsvBtn"))) return; doExport("csv"); });
+  $("dlTraceBtn").addEventListener("click", () => { if (actionDisabled($("dlTraceBtn"))) return; doExport("trace"); });
+  $("dlJsonBtn").addEventListener("click", () => { if (actionDisabled($("dlJsonBtn"))) return; doExport("json"); });
+  $("copyCsvBtn").addEventListener("click", () => { if (actionDisabled($("copyCsvBtn"))) return; doExport("copy"); });
   $("copyLogBtn")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
   $("clearLogBtn").addEventListener("click", () => { $("log").textContent = ""; });
 
   if (new URLSearchParams(location.search).has("selftest")) selfTest();
 }
-(function(){const t=document.getElementById("themeSel");if(!t)return;
- const apply=v=>{document.documentElement.dataset.theme=v;try{localStorage.setItem("toiki-theme",v)}catch(_){}};
- try{t.value=localStorage.getItem("toiki-theme")||"auto"}catch(_){t.value="auto"}
- apply(t.value);t.addEventListener("change",()=>apply(t.value));
- document.querySelectorAll(".help").forEach(b=>b.addEventListener("click",e=>{e.stopPropagation();
-   document.querySelectorAll(".help-pop").forEach(p=>p.remove());
-   const p=document.createElement("div");p.className="help-pop";p.textContent=b.dataset.help;
-   b.parentElement.style.position="relative";b.parentElement.appendChild(p);}));
- document.addEventListener("click",()=>document.querySelectorAll(".help-pop").forEach(p=>p.remove()));
-})();
+// ---------------------------------------------------------------- theme + hover help
+function initTheme() {
+  const wrap = $("themeSwitch");
+  if (!wrap) return;
+  const opts = [...wrap.querySelectorAll(".theme-opt")];
+  const valid = opts.map((o) => o.dataset.themeValue);
+  const apply = (v) => {
+    if (!valid.includes(v)) v = "auto";
+    document.documentElement.dataset.theme = v;
+    opts.forEach((o) => o.setAttribute("aria-pressed", o.dataset.themeValue === v ? "true" : "false"));
+    try { localStorage.setItem("toiki-theme", v); } catch (_) {}
+  };
+  let saved = "auto";
+  try { saved = localStorage.getItem("toiki-theme") || "auto"; } catch (_) {}
+  apply(saved);
+  opts.forEach((o) => o.addEventListener("click", () => apply(o.dataset.themeValue)));
+}
+
+function initHelpPopover() {
+  let pop = null;
+  let pinned = null;
+  let visible = null;
+  let showTimer = 0;
+  let hideTimer = 0;
+  const ensurePop = () => {
+    if (pop) return pop;
+    pop = document.createElement("div");
+    pop.className = "help-pop";
+    pop.id = "helpPop";
+    pop.setAttribute("role", "tooltip");
+    pop.hidden = true;
+    document.body.appendChild(pop);
+    pop.addEventListener("pointerenter", () => { clearTimeout(hideTimer); });
+    pop.addEventListener("pointerleave", () => { if (!pinned) hideTimer = setTimeout(hide, 260); });
+    return pop;
+  };
+  const position = (trigger) => {
+    const p = ensurePop();
+    const r = trigger.getBoundingClientRect();
+    p.style.left = "8px";
+    p.style.top = "8px";
+    const pr = p.getBoundingClientRect();
+    const gap = 8;
+    let left = r.left + r.width / 2 - pr.width / 2;
+    left = Math.max(8, Math.min(left, window.innerWidth - pr.width - 8));
+    let top = r.bottom + gap;
+    if (top + pr.height > window.innerHeight - 8) top = Math.max(8, r.top - pr.height - gap);
+    p.style.left = Math.round(left) + "px";
+    p.style.top = Math.round(top) + "px";
+  };
+  const hide = () => {
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    if (visible) visible.removeAttribute("aria-describedby");
+    if (pop) pop.hidden = true;
+    visible = null;
+  };
+  const show = (trigger) => {
+    const text = (trigger.dataset.help || "").trim();
+    if (!text) return;
+    clearTimeout(showTimer);
+    clearTimeout(hideTimer);
+    const p = ensurePop();
+    if (visible && visible !== trigger) visible.removeAttribute("aria-describedby");
+    p.textContent = text;
+    p.hidden = false;
+    visible = trigger;
+    trigger.setAttribute("aria-describedby", "helpPop");
+    position(trigger);
+  };
+  const triggerFor = (target) => {
+    if (!(target instanceof Element)) return null;
+    return target.closest(".help, [data-help]");
+  };
+  const scheduleHide = () => {
+    if (pinned) return;
+    hideTimer = setTimeout(hide, 260);
+  };
+  document.addEventListener("pointerover", (e) => {
+    const trigger = triggerFor(e.target);
+    if (trigger) {
+      if (e.relatedTarget && trigger.contains(e.relatedTarget)) return;
+      clearTimeout(hideTimer);
+      if (pinned) return;
+      if (visible === trigger) return;
+      clearTimeout(showTimer);
+      showTimer = setTimeout(() => show(trigger), 350);
+      return;
+    }
+    if (pop && pop.contains(e.target)) clearTimeout(hideTimer);
+  });
+  document.addEventListener("pointerout", (e) => {
+    const trigger = triggerFor(e.target);
+    if (!trigger) return;
+    const to = e.relatedTarget;
+    if (to && (trigger.contains(to) || (pop && pop.contains(to)))) return;
+    clearTimeout(showTimer);
+    scheduleHide();
+  });
+  document.addEventListener("focusin", (e) => {
+    const trigger = triggerFor(e.target);
+    if (!trigger) return;
+    let keyboard = false;
+    try { keyboard = trigger.matches(":focus-visible"); } catch (_) {}
+    if (keyboard) show(trigger);
+  });
+  document.addEventListener("focusout", (e) => {
+    const trigger = triggerFor(e.target);
+    if (trigger && pinned !== trigger) scheduleHide();
+  });
+  document.addEventListener("click", (e) => {
+    const trigger = triggerFor(e.target);
+    if (trigger && (trigger.classList.contains("help") || trigger.getAttribute("aria-disabled") === "true")) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (pinned === trigger) {
+        pinned = null;
+        hide();
+      } else {
+        pinned = trigger;
+        show(trigger);
+      }
+      return;
+    }
+    pinned = null;
+    hide();
+  }, true);
+  window.addEventListener("scroll", () => { if (visible && pop && !pop.hidden) position(visible); }, true);
+  window.addEventListener("resize", () => { if (visible && pop && !pop.hidden) position(visible); });
+}
+
+initHelpPopover();
+initTheme();
 init();

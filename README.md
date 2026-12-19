@@ -10,13 +10,16 @@ One static page: bench coach session identity + WEB-12 flash panel (drag/drop `.
 
 ## Run it
 
+From this folder (Node 18+; no install, no build, no dependencies):
+
 ```bash
-cd webtool-first-slice
-python3 -m http.server 8123
-# open http://localhost:8123/  (localhost is a secure context, so WebSerial works)
+node serve.mjs
+# open http://127.0.0.1:8137/  (localhost is a secure context, so WebSerial works)
 ```
 
-`file://` will load the page but WebSerial is unavailable — the page says so.
+On Windows you can double-click `serve.cmd` instead.
+
+**Stop:** `Ctrl+C` in the terminal running it, or close that terminal window. Lost window / port still held (Windows): `netstat -ano | findstr :8137` to find the PID, then `taskkill /PID <pid> /F`. Pulling new commits needs no restart — files are read from disk per request with `Cache-Control: no-store`; just reload. Pass a port (`node serve.mjs 8123`) or set `PORT` if 8137 is busy. If you prefer Python, `python -m http.server 8137` or `py -m http.server 8137` works too (on Windows `python3` is often the Store alias stub). `file://` will load the page but WebSerial is unavailable — the page says so.
 
 ## Files
 
@@ -24,24 +27,25 @@ python3 -m http.server 8123
 - `app.js` — all logic (ES module). Mock transport + real WebSerial paths.
 - `styles.css` — dense tool UI
 - `vendor/esptool-js/` — pinned esptool-js 0.7.1 bundle + LICENSE + README
+- `serve.mjs` / `serve.cmd` — local static server launcher (Node built-ins only)
 
 ## Modes
 
-- **Mock (default):** full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
-- **Real device:** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work.
+- **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work.
+- **Mock:** flip the Mock/Real toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
 
 ## Verify it (no hardware needed)
 
 ```bash
 # in a browser:
-http://localhost:8123/?selftest=1
+http://127.0.0.1:8137/?selftest=1
 ```
 
 Self-test runs mock flash → M-02 (60 s simulated) → M-03 → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
 
 ## What is NOT verified here
 
-- Real-device flashing (needs the 5483 in hand — HIL, manual, recorded).
+- Real-device flashing: backup verified 2026-12-19 (full 4 MB dump, hash-checked, ESP32-S3 identified); flash + CDC measurement still pending.
 - Real CDC measurement (needs sketch 02 on the board).
 - The `hello` version read-back (firmware FW-08 not done — the page records `fw_version: unreported` until then).
 - The Excel-web refresh path (dummy-folder proof, ~10 min, on Kai's account).
