@@ -17,7 +17,7 @@ node serve.mjs
 # open http://127.0.0.1:8137/  (localhost is a secure context, so WebSerial works)
 ```
 
-On Windows you can double-click `serve.cmd` instead. Pass a port (`node serve.mjs 8123`) or set `PORT` if 8137 is busy. `file://` will load the page but WebSerial is unavailable — the page says so.
+On Windows you can double-click `serve.cmd` instead. Pass a port (`node serve.mjs 8123`) or set `PORT` if 8137 is busy. If you prefer Python, `python -m http.server 8137` or `py -m http.server 8137` works too (on Windows `python3` is often the Store alias stub). `file://` will load the page but WebSerial is unavailable — the page says so.
 
 ## Files
 

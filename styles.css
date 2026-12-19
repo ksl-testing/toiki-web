@@ -252,6 +252,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .devtable tbody tr.active td { background: var(--surface2); }
 .devtable tbody tr.active td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .devtable th.col-use, .devtable td:first-child { width: 42px; padding-right: 6px; }
+.devtable th .help { margin-left: 3px; vertical-align: middle; text-transform: none; letter-spacing: 0; }
 .devtable input[type="radio"] { width: auto; accent-color: var(--accent); margin: 2px 0 0; cursor: pointer; }
 .devtable input[type="radio"]:disabled, .x-btn:disabled { opacity: .4; cursor: not-allowed; }
 .dev-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

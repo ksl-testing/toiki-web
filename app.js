@@ -131,22 +131,19 @@ function refreshExportState() {
 
 // ---------------------------------------------------------------- browser support
 function checkBrowser() {
-  const pill = $("serialSupport");
   const notice = $("browserNotice");
-  if ("serial" in navigator) {
-    pill.textContent = "WebSerial available";
-    pill.className = "pill pill-ok";
-  } else {
-    pill.textContent = "no WebSerial in this browser";
-    pill.className = "pill pill-warn";
-    notice.hidden = false;
-    notice.textContent = "This browser cannot talk to the device: WebSerial works in Chrome, Edge, Firefox 151 desktop, and Chrome Android 148. Safari does not support it. Mock mode still works — pick a browser above to flash real hardware.";
+  const problems = [];
+  if (!("serial" in navigator)) {
+    problems.push("This browser cannot talk to the device: WebSerial works in Chrome, Edge, Firefox 151 desktop, and Chrome Android 148. Safari does not support it. Mock mode still works — pick a supported browser to flash real hardware.");
     log("No WebSerial in this browser (Safari or an old build). Mock mode only.");
   }
   if (!window.isSecureContext) {
-    notice.hidden = false;
-    notice.textContent = "Not a secure context: WebSerial needs https:// or http://localhost. Serve this folder with python3 -m http.server instead of opening the file directly.";
+    problems.push("Not a secure context: WebSerial needs https:// or http://localhost. Serve this folder with node serve.mjs (or python -m http.server) instead of opening the file directly.");
     log("Not a secure context — WebSerial unavailable.");
+  }
+  if (problems.length) {
+    notice.hidden = false;
+    notice.textContent = problems.join(" ");
   }
 }
 
@@ -164,14 +161,9 @@ function applyMode(mode, { logIt = true } = {}) {
   state.mode = mode === "mock" ? "mock" : "serial";
   const sw = $("modeSwitch");
   if (sw) sw.setAttribute("aria-checked", state.mode === "serial" ? "true" : "false");
-  const badge = $("modeBadge");
   if (state.mode === "mock") {
-    badge.textContent = "MOCK — no hardware";
-    badge.className = "pill pill-mock";
     $("s-host").value = "mock";
   } else {
-    badge.textContent = "REAL DEVICE — WebSerial";
-    badge.className = "pill pill-ok";
     if ($("s-host").value === "mock") $("s-host").value = "";
     if ($("s-port").value === "mock") { $("s-port").value = ""; $("s-port").dispatchEvent(new Event("input")); }
   }
@@ -329,7 +321,7 @@ function activeDevice() {
   return state.devices.find((d) => d.id === state.activeDeviceId) || null;
 }
 function deviceSnapshot(d) {
-  return d ? { chip: d.chip, mac: d.mac, features: d.features, fwVersion: d.fwVersion || "unreported", verify: d.verify || "not verified yet" } : null;
+  return d ? { chip: d.chip, mac: d.mac, features: d.features, fwVersion: d.fwVersion || "unreported", verify: d.verify || "No flash yet" } : null;
 }
 function renderDevices() {
   const tbody = $("devRows");
@@ -370,7 +362,7 @@ function renderDevices() {
     x.setAttribute("aria-label", "Disconnect " + d.chip);
     x.addEventListener("click", (e) => { e.stopPropagation(); disconnectDevice(d.id); });
     tdAct.appendChild(x);
-    tr.append(tdUse, tdDev, mk(d.portLabel || "—"), mk(d.mac || "—", "mono"), mk(d.verify || "not verified yet"), tdAct);
+    tr.append(tdUse, tdDev, mk(d.portLabel || "—"), mk(d.mac || "—", "mono"), mk(d.verify || "No flash yet"), tdAct);
     tbody.appendChild(tr);
   }
   document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = state.flash.status === "flashing"; });
@@ -422,7 +414,7 @@ async function connectAndIdentify() {
     if (existing) { setActiveDevice(existing.id); log("Mock device already connected."); return true; }
     log("Mock connect: pretending to find a Feather ESP32-S3.");
     await sleep(300);
-    const dev = { id: uuid(), kind: "mock", chip: "ESP32-S3 (mock)", mac: "24:6F:28:AA:BB:CC", features: "WiFi, BLE (mock)", fwVersion: "unreported", verify: "mock — no hardware", portLabel: "MOCK", port: null, transport: null, loader: null, identified: true };
+    const dev = { id: uuid(), kind: "mock", chip: "ESP32-S3 (mock)", mac: "24:6F:28:AA:BB:CC", features: "WiFi, BLE (mock)", fwVersion: "unreported", verify: "No flash yet", portLabel: "MOCK", port: null, transport: null, loader: null, identified: true };
     state.devices.push(dev);
     if (!$("s-port").value) { $("s-port").value = "mock"; $("s-port").dispatchEvent(new Event("input")); }
     setActiveDevice(dev.id);
@@ -455,11 +447,11 @@ async function connectAndIdentify() {
     try { const info = port.getInfo?.() || {};
       if (info.usbVendorId) portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`;
     } catch (_) {}
-    const dev = { id: uuid(), kind: "real", chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported", verify: "not verified yet", portLabel, port, transport, loader, identified: true };
+    const dev = { id: uuid(), kind: "real", chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported", verify: "No flash yet", portLabel, port, transport, loader, identified: true };
     state.devices.push(dev);
     if (!$("s-port").value) { $("s-port").value = portLabel; $("s-port").dispatchEvent(new Event("input")); }
     setActiveDevice(dev.id);
-    log(`Device identified: ${chip}. Check the chip and MAC in the device row before flashing.`);
+    log(`Device identified: ${chip}, MAC ${dev.mac}. If that is not the board you connected, press × to release the port.`);
     return true;
   } catch (e) {
     log("ERROR connecting [" + (e?.name || "?") + "]: " + (e?.message || e) + (e?.name === "InvalidStateError" ? " — port already open in this browser profile; close other toiki tabs/pages, reload this page, then retry." : e?.name === "NetworkError" ? " — OS refused; another app/process holds the COM port." : ""));
@@ -546,13 +538,13 @@ async function verifyAfterFlash(targetId = state.activeDeviceId) {
   const dev = state.devices.find((d) => d.id === targetId) || null;
   if (state.mode === "mock") {
     await sleep(400);
-    log("Mock verify: boot banner seen — === Custom Controller — 02 BMP585 breath === (mock).");
-    if (dev) updateDevice(dev.id, { verify: "OK — boot banner seen (mock); fw version unreported" });
-    log("Verify OK (mock). Firmware version is unreported until the firmware answers hello (FW-08).");
+    log("After-flash check (mock): boot banner seen — === Custom Controller — 02 BMP585 breath === (mock).");
+    if (dev) updateDevice(dev.id, { verify: "Boot banner seen (mock)" });
+    log("After-flash check OK (mock). Firmware version is unreported until the firmware answers hello (FW-08).");
     return true;
   }
   const port = dev?.port;
-  if (!port) { log("Verify skipped: no port held."); return false; }
+  if (!port) { log("After-flash check skipped: no port held."); return false; }
   try {
     await port.open({ baudRate: 115200 });
     const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
@@ -575,16 +567,16 @@ async function verifyAfterFlash(targetId = state.activeDeviceId) {
     }
     await port.close().catch(() => {});
     if (ok) {
-      log("Verify OK: boot banner seen on CDC after flash.");
-      if (dev) updateDevice(dev.id, { verify: "OK — boot banner seen; fw version unreported" });
+      log("After-flash check: boot banner seen on CDC.");
+      if (dev) updateDevice(dev.id, { verify: "Boot banner seen" });
       return true;
     }
-    log("Verify advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
-    if (dev) updateDevice(dev.id, { verify: "advisory: no boot banner in 5 s (port may have re-enumerated; flash state unknown)" });
+    log("After-flash check advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
+    if (dev) updateDevice(dev.id, { verify: "No banner in 5 s (advisory)" });
     return false;
   } catch (e) {
-    log("Verify error: " + (e?.message || e));
-    if (dev) updateDevice(dev.id, { verify: "advisory: verify error — " + (e?.message || e) });
+    log("After-flash check error: " + (e?.message || e));
+    if (dev) updateDevice(dev.id, { verify: "Check error — " + (e?.message || e) });
     return false;
   }
 }

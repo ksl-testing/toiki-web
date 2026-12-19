@@ -18,7 +18,6 @@
     </div>
   </div>
   <div class="topmeta">
-    <span id="modeBadge" class="pill pill-ok">REAL DEVICE — WebSerial</span>
     <div class="theme-switch" id="themeSwitch" role="group" aria-label="Theme">
       <button type="button" class="theme-opt" data-theme-value="auto" aria-label="Auto — follow system" aria-pressed="true" data-help="Auto — follow the system light/dark setting.">
         <svg class="theme-icon" width="16" height="16" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
@@ -48,7 +47,6 @@
         </svg>
       </button>
     </div>
-    <span id="serialSupport" class="pill pill-muted">…</span>
   </div>
 </header>
 
@@ -132,12 +130,12 @@
           <div class="table-wrap">
             <table class="devtable">
               <thead>
-                <tr><th class="col-use">Use</th><th>Device</th><th>Port</th><th>MAC</th><th>Verify</th><th><span class="sr-only">Disconnect</span></th></tr>
+                <tr><th class="col-use">Use</th><th>Device</th><th>Port</th><th>Chip MAC <button class="help" type="button" aria-label="About chip MAC" data-help="Read from the chip over serial when you connect. There is no stored expected address — compare it only with your own board notes if you keep them.">?</button></th><th>Flash check <button class="help" type="button" aria-label="About flash check" data-help="After a flash, the page listens on the serial port for up to 5 seconds for the firmware boot banner. The port can re-enumerate after reset, so a missing banner is advisory, not proof the flash failed. esptool-js checks the written bytes with MD5 during the flash.">?</button></th><th><span class="sr-only">Disconnect</span></th></tr>
               </thead>
               <tbody id="devRows"></tbody>
             </table>
           </div>
-          <p class="empty" id="devEmpty">No device connected — put the Feather in download mode, then press Connect + identify device.</p>
+          <p class="empty" id="devEmpty">No device connected.</p>
         </div>
       </div>
     </div>
