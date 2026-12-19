@@ -13,7 +13,7 @@ const REGISTRY_STARTERS = ["CFG-001", "CFG-002", "CFG-003"];
 // ---------------------------------------------------------------- state
 const session4 = () => crypto.randomUUID().slice(0, 4);
 const state = {
-  mode: "mock", // "mock" | "serial"
+  mode: "serial", // "mock" | "serial"
   sessionId: "",
   sessionSuffix: session4(),
   bin: null, // { name, size, data: Uint8Array, sha256, layout, offset }
@@ -892,7 +892,7 @@ function init() {
   checkBrowser();
   drawChart();
   refreshExportState();
-  log("First slice loaded. Mode: MOCK (no hardware). Pick Real device to flash hardware.");
+  log("Loaded. Mode: real device.");
 
   document.querySelectorAll('input[name="mode"]').forEach((r) => r.addEventListener("change", () => {
     state.mode = r.value;
@@ -969,4 +969,14 @@ function init() {
 
   if (new URLSearchParams(location.search).has("selftest")) selfTest();
 }
+(function(){const t=document.getElementById("themeSel");if(!t)return;
+ const apply=v=>{document.documentElement.dataset.theme=v;try{localStorage.setItem("toiki-theme",v)}catch(_){}};
+ try{t.value=localStorage.getItem("toiki-theme")||"auto"}catch(_){t.value="auto"}
+ apply(t.value);t.addEventListener("change",()=>apply(t.value));
+ document.querySelectorAll(".help").forEach(b=>b.addEventListener("click",e=>{e.stopPropagation();
+   document.querySelectorAll(".help-pop").forEach(p=>p.remove());
+   const p=document.createElement("div");p.className="help-pop";p.textContent=b.dataset.help;
+   b.parentElement.style.position="relative";b.parentElement.appendChild(p);}));
+ document.addEventListener("click",()=>document.querySelectorAll(".help-pop").forEach(p=>p.remove()));
+})();
 init();

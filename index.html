@@ -18,8 +18,8 @@
     </div>
   </div>
   <div class="topmeta">
-    <span id="modeBadge" class="pill pill-mock">MOCK — no hardware</span>
-    <span id="serialSupport" class="pill pill-muted">checking browser…</span>
+    <span id="modeBadge" class="pill pill-mock">Real device</span>
+    <select id="themeSel" aria-label="Theme"><option value="auto">Auto</option><option value="light">Light</option><option value="dark">Dark</option><option value="sepia">Sepia</option></select><span id="serialSupport" class="pill pill-muted">…</span>
   </div>
 </header>
 
@@ -48,7 +48,7 @@
       <label id="s-hw-custom-wrap" hidden><span>Custom config id</span><input id="s-hw-custom" placeholder="e.g. CFG-004" autocomplete="off"></label>
       <label class="wide"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
     </div>
-    <p class="field-note">Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code> · Hardware configs are defined in <code>research/hardware-registry.md</code> (phase 0); the three entries above are starters until that file exists. A new tube or collar means a new config id, even on the same board.</p>
+    <details class="field-note"><summary>Notes</summary><p>Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code> · Hardware configs are defined in <code>research/hardware-registry.md</code> (phase 0); the three entries above are starters until that file exists. A new tube or collar means a new config id, even on the same board.</p></details>
   </div>
 </details>
 
@@ -57,8 +57,8 @@
   <div class="panel-body">
     <div class="mode-row" role="group" aria-label="Transport mode">
       <span>Mode:</span>
-      <label class="radio"><input type="radio" name="mode" value="mock" checked> <span>Mock (no hardware — full flow, simulated device)</span></label>
-      <label class="radio"><input type="radio" name="mode" value="serial"> <span>Real device (WebSerial)</span></label>
+      <label class="radio"><input type="radio" name="mode" value="mock"> <span>Mock</span></label>
+      <label class="radio"><input type="radio" name="mode" value="serial" checked> <span>Real</span></label> <button class="help" type="button" data-help="Real talks to Feather over WebSerial. Mock simulates everything, no hardware, files marked -mock.">?</button>
     </div>
     <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .bin file here or press Enter to browse">
       <p><strong>Drop a .bin here</strong> or <button id="browseBin" class="btn btn-small" type="button">browse…</button></p>
@@ -93,7 +93,7 @@
       <div class="progress-bar"><span id="flashBar"></span></div>
       <span id="flashPct" class="mono">0%</span>
     </div>
-    <p class="field-note"><strong>Recovery:</strong> hold BOOT, tap RESET, release BOOT → download mode. If a flash is cancelled or fails, the device stays in download mode and can be re-flashed.</p>
+    <details class="field-note"><summary>Notes</summary><p><strong>Recovery:</strong> hold BOOT, tap RESET, release BOOT → download mode. If a flash is cancelled or fails, the device stays in download mode and can be re-flashed.</p></details>
   </div>
 </details>
 
@@ -111,7 +111,7 @@
       <label><span>Tube length (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
       <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
     </div>
-    <p class="field-note">Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    <details class="field-note"><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
     <div class="actions">
       <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
       <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
@@ -138,7 +138,7 @@
 <details class="panel" open>
   <summary><span class="panel-title">4 · Export</span> <span class="panel-hint">one session, one file — the record, not the workbook</span></summary>
   <div class="panel-body">
-    <p class="field-note">Session CSV is the long-format result file (schema v2, 20 columns): one row per metric, identity on every row. The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them.</p>
+    <details class="field-note"><summary>Notes</summary><p>Session CSV is the long-format result file (schema v2, 20 columns): one row per metric, identity on every row. The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them.</p>
     <p class="warn" id="exportWarn" hidden></p>
     <div class="actions">
       <button id="dlCsvBtn" class="btn btn-primary" type="button" disabled>Download session CSV</button>
@@ -146,7 +146,7 @@
       <button id="dlJsonBtn" class="btn" type="button" disabled>Download JSON</button>
       <button id="copyCsvBtn" class="btn" type="button" disabled>Copy CSV to clipboard</button>
     </div>
-    <p class="field-note">Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to <code>results-struck/</code> with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.</p>
+    <details class="field-note"><summary>Notes</summary><p>Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to <code>results-struck/</code> with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.</p></details>
   </div>
 </details>
 
