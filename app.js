@@ -242,8 +242,9 @@ function showDevice(dev) {
 }
 
 async function cleanupSerial() {
-  try { await state.flash.transport?.disconnect(); } catch (_) {}
-  try { await state.flash.port?.close(); } catch (_) {}
+  const race = (pr) => Promise.race([pr, sleep(1500)]);
+  try { await race(state.flash.transport?.disconnect() || Promise.resolve()); } catch (_) {}
+  try { await race(state.flash.port?.close() || Promise.resolve()); } catch (_) {}
   state.flash.loader = null; state.flash.transport = null; state.flash.port = null;
   state.flash.identified = false;
 }
@@ -285,7 +286,7 @@ async function connectAndIdentify() {
     log(`Device identified: ${chip}. Check the chip and MAC above before flashing.`);
     return true;
   } catch (e) {
-    log("ERROR connecting: " + (e?.message || e));
+    log("ERROR connecting [" + (e?.name || "?") + "]: " + (e?.message || e) + (e?.name === "InvalidStateError" ? " — port already open in this browser; close other toiki tabs, refresh, retry." : e?.name === "NetworkError" ? " — OS refused; another app/process holds the COM port." : ""));
     await cleanupSerial();
     log("Port released. Fix the cause, then Connect again — no page reload needed.");
     return false;
@@ -920,6 +921,9 @@ function init() {
     try { localStorage.setItem("toiki-session", JSON.stringify(o)); } catch (_) {}
   }));
   window.addEventListener("beforeunload", () => { cleanupSerial(); });
+  if ("serial" in navigator) navigator.serial.getPorts().then(async (ports) => {
+    for (const pt of ports) { if (pt.readable) { try { await pt.close(); log("Closed a previously-open granted port on load."); } catch (_) {} } }
+  }).catch(() => {});
   $("m-test").addEventListener("change", () => {
     $("m-duration").value = $("m-test").value === "M-02" ? 60 : 10;
   });
