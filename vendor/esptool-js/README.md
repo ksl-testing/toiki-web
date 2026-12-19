@@ -15,7 +15,7 @@ The page must work with no network (WEB-TOOL.md §5: "vendor the files into `web
 import { ESPLoader, Transport } from "./vendor/esptool-js/bundle.js";
 ```
 
-API used (verified against 0.7.1 types): `new Transport(port)`, `new ESPLoader({ transport, baudrate, terminal })`, `loader.main()` → chip name, `loader.writeFlash({ fileArray, flashSize, flashMode, flashFreq, eraseAll, compress, reportProgress })`, `loader.after("hard_reset")`, `transport.connect(115200)` / `transport.disconnect()`.
+API used (verified against 0.7.1 types): `new Transport(port)`, `new ESPLoader({ transport, baudrate, terminal })`, `loader.main()` → chip name (`main()` opens the transport itself via `openAndSync` → `transport.connect` → `port.open`; do not call `transport.connect()` or `port.open()` first or the second open throws `InvalidStateError`), `loader.writeFlash({ fileArray, flashSize, flashMode, flashFreq, eraseAll, compress, reportProgress })`, `loader.after("hard_reset")`, `transport.disconnect()` for cleanup.
 
 ## Update procedure
 
