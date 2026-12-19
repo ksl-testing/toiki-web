@@ -63,7 +63,7 @@
       <label><span>Commit</span><input id="s-commit" placeholder="short sha of the firmware build" autocomplete="off"></label>
       <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
       <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
-      <label><span>Hardware build</span>
+      <label class="wide"><span>Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Hardware configs are defined in research/hardware-registry.md (phase 0). A new tube or collar means a new config id, even on the same board.">?</button></span>
         <select id="s-hw">
           <option value="">— pick a config —</option>
           <option value="CFG-001">CFG-001 · Feather 5483 + BMP585 rev B, 3×5 tube 150 mm, guide-direct, no collar</option>
@@ -72,10 +72,10 @@
           <option value="__custom">Other / new config…</option>
         </select>
       </label>
-      <label id="s-hw-custom-wrap" hidden><span>Custom config id</span><input id="s-hw-custom" placeholder="e.g. CFG-004" autocomplete="off"></label>
+      <label id="s-hw-custom-wrap" class="wide" hidden><span>Custom config id</span><input id="s-hw-custom" placeholder="e.g. CFG-004" autocomplete="off"></label>
       <label class="wide"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
     </div>
-    <details class="field-note"><summary>Notes</summary><p>Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code> · Hardware configs are defined in <code>research/hardware-registry.md</code> (phase 0); the three entries above are starters until that file exists. A new tube or collar means a new config id, even on the same board.</p></details>
+    <p class="field-note">Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code></p>
   </div>
 </details>
 
