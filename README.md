@@ -10,13 +10,14 @@ One static page: bench coach session identity + WEB-12 flash panel (drag/drop `.
 
 ## Run it
 
+From this folder (Node 18+; no install, no build, no dependencies):
+
 ```bash
-cd webtool-first-slice
-python3 -m http.server 8123
-# open http://localhost:8123/  (localhost is a secure context, so WebSerial works)
+node serve.mjs
+# open http://127.0.0.1:8137/  (localhost is a secure context, so WebSerial works)
 ```
 
-`file://` will load the page but WebSerial is unavailable — the page says so.
+On Windows you can double-click `serve.cmd` instead. Pass a port (`node serve.mjs 8123`) or set `PORT` if 8137 is busy. `file://` will load the page but WebSerial is unavailable — the page says so.
 
 ## Files
 
@@ -24,17 +25,18 @@ python3 -m http.server 8123
 - `app.js` — all logic (ES module). Mock transport + real WebSerial paths.
 - `styles.css` — dense tool UI
 - `vendor/esptool-js/` — pinned esptool-js 0.7.1 bundle + LICENSE + README
+- `serve.mjs` / `serve.cmd` — local static server launcher (Node built-ins only)
 
 ## Modes
 
-- **Mock (default):** full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
-- **Real device:** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work.
+- **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work.
+- **Mock:** flip the Mock/Real toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
 
 ## Verify it (no hardware needed)
 
 ```bash
 # in a browser:
-http://localhost:8123/?selftest=1
+http://127.0.0.1:8137/?selftest=1
 ```
 
 Self-test runs mock flash → M-02 (60 s simulated) → M-03 → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
