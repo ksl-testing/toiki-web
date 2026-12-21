@@ -89,7 +89,7 @@
         <span class="switch-opt" data-mode="serial">Real</span>
         <span class="switch-thumb" aria-hidden="true"></span>
       </button>
-      <button class="help" type="button" data-help="Real talks to Feather over WebSerial. Mock simulates everything, no hardware, files marked -mock.">?</button>
+      <button class="help" type="button" aria-label="About transport mode" data-help="Real talks to Feather over WebSerial. Mock simulates everything, no hardware, files marked -mock.">?</button>
     </div>
     <div class="prep" id="connectPrep">
       <strong>Prep before connecting:</strong> put the Feather in download mode — hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, then release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port (COM6 on Windows, /dev/cu.usbmodem… on macOS).
@@ -102,7 +102,7 @@
           <span class="pill pill-muted" id="binPill">no .bin</span>
         </div>
         <div class="board-body">
-          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a .bin file here or press Enter to browse">
+          <div id="dropzone" class="dropzone" aria-label="Firmware image drop area">
             <p><strong>Drop a .bin here</strong> or <button id="browseBin" class="btn btn-small" type="button">browse…</button></p>
             <p class="muted">Layout is detected from file content: merged image (partition table present) flashes at <code>0x0</code>; app image such as PlatformIO <code>firmware.bin</code> flashes at <code>0x10000</code>. Invalid or wrong-chip images are rejected. Nothing is written until you press Flash.</p>
             <input id="binFile" type="file" accept=".bin" hidden>
@@ -140,13 +140,15 @@
       </div>
     </div>
 
+    <p class="field-note target-line" id="flashTarget">Target: none — connect a device first.</p>
     <div class="actions">
       <button id="connectBtn" class="btn" type="button" data-help="Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port."><span class="btn-label">Connect + identify device</span></button>
       <button id="backupBtn" class="btn" type="button" aria-disabled="true" data-help="Connect + identify the Feather first."><span class="btn-label">Backup full flash (4 MB)</span></button>
       <button id="flashBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Load a valid .bin and connect + identify the Feather first."><span class="btn-label">Flash</span></button>
       <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled>Cancel</button>
     </div>
-    <div class="progress" id="flashProgress" hidden>
+    <p class="status" id="flashStatus" role="status" aria-live="polite" hidden></p>
+    <div class="progress" id="flashProgress" hidden role="progressbar" aria-label="Flash progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div class="progress-bar"><span id="flashBar"></span></div>
       <span id="flashPct" class="mono">0%</span>
     </div>
@@ -168,12 +170,13 @@
       <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
     </div>
     <details class="field-note"><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    </details>
     <div class="actions">
       <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
       <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
       <span id="measureState" class="pill pill-muted">idle</span>
     </div>
-    <canvas id="traceChart" width="860" height="180" aria-label="Live pressure trace"></canvas>
+    <canvas id="traceChart" width="860" height="180" role="img" aria-label="Live pressure trace">Live pressure trace chart</canvas>
     <div class="live">
       <span>Δp <strong id="liveDelta">—</strong> hPa</span>
       <span>CC <strong id="liveCc">—</strong></span>
@@ -194,6 +197,7 @@
 <details class="panel" open>
   <summary><span class="panel-title">4 · Export</span> <span class="panel-hint">one session, one file — the record, not the workbook</span></summary>
   <div class="panel-body">
+    <p class="field-note" id="exportHint"></p>
     <div class="actions">
       <button id="dlCsvBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Download session CSV once the prerequisites are met."><span class="btn-label">Download session CSV</span></button>
       <button id="dlTraceBtn" class="btn" type="button" aria-disabled="true" data-help="Download trace CSV once the prerequisites are met."><span class="btn-label">Download trace CSV</span></button>
@@ -207,7 +211,8 @@
 <section class="panel" aria-label="Log">
   <div class="panel-body">
     <div class="log-head"><strong>Log</strong> <button id="copyLogBtn" class="btn btn-small btn-ghost" type="button">Copy</button> <button id="clearLogBtn" class="btn btn-small btn-ghost" type="button">Clear</button></div>
-    <pre id="log" class="log" aria-live="polite"></pre>
+    <span id="srStatus" class="sr-only" role="status" aria-live="polite"></span>
+    <pre id="log" class="log"></pre>
   </div>
 </section>
 

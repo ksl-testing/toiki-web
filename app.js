@@ -20,7 +20,7 @@ const state = {
   device: null, // active device snapshot { chip, mac, features, fwVersion, verify }
   devices: [], // connected rows: { id, kind, chip, mac, features, verify, fwVersion, port, transport, loader, identified, portLabel }
   activeDeviceId: null,
-  flash: { status: "idle", cancel: false },
+  flash: { status: "idle", cancel: false, op: "" },
   measuring: false,
   measureTimer: null,
   trace: [], // { t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc, tube_mm, vent_mm }
@@ -35,6 +35,15 @@ function log(msg) {
   const t = new Date().toLocaleTimeString("en-GB", { hour12: false });
   el.textContent += `[${t}] ${msg}\n`;
   el.scrollTop = el.scrollHeight;
+  const sr = $("srStatus");
+  if (sr) sr.textContent = msg;
+}
+function setFlashStatus(text, kind = "info") {
+  const el = $("flashStatus");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "status" + (kind !== "info" ? " status-" + kind : "");
+  el.hidden = !text;
 }
 function sha256Hex(buf) {
   return crypto.subtle.digest("SHA-256", buf).then((h) =>
@@ -127,6 +136,8 @@ function refreshExportState() {
     setActionDisabled(el, !ok);
     el.dataset.help = help;
   }
+  const hint = $("exportHint");
+  if (hint) hint.textContent = ok ? "Ready: every export file carries the session identity." : reason;
 }
 
 // ---------------------------------------------------------------- browser support
@@ -151,7 +162,8 @@ function updateConnectControl() {
   const btn = $("connectBtn");
   if (!btn) return;
   const label = btn.querySelector(".btn-label");
-  const text = state.mode === "mock" ? "Connect mock device" : "Connect + identify device";
+  const connecting = state.flash.status === "connecting";
+  const text = connecting ? "Connecting…" : state.mode === "mock" ? "Connect mock device" : "Connect + identify device";
   if (label) label.textContent = text; else btn.textContent = text;
   btn.dataset.help = state.mode === "mock"
     ? "Adds a simulated Feather ESP32-S3 so the full flash, measure and export flow can run without hardware. Files are marked -mock."
@@ -177,6 +189,7 @@ function applyMode(mode, { logIt = true } = {}) {
   else { renderDevices(); refreshFlashControls(); }
   computeSessionId();
   refreshExportState();
+  setFlashStatus("");
   if (logIt) log("Mode: " + state.mode + ".");
 }
 
@@ -274,11 +287,26 @@ function refreshFlashControls() {
   const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified);
   setActionDisabled($("flashBtn"), busy || !state.bin || state.bin.valid === false || !ready);
   setActionDisabled($("backupBtn"), busy || !ready);
-  $("cancelFlashBtn").disabled = status !== "flashing";
+  $("cancelFlashBtn").disabled = status !== "flashing" || state.flash.op !== "flash";
   $("connectBtn").disabled = status === "flashing" || status === "connecting";
   const ms = $("modeSwitch"); if (ms) ms.disabled = status === "flashing";
   document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing"; });
+  updateTargetLine();
   updateActionHelpers();
+}
+function updateTargetLine() {
+  const el = $("flashTarget");
+  if (!el) return;
+  const dev = activeDevice();
+  if (dev && dev.identified) {
+    const port = dev.kind === "mock" ? "mock" : (dev.portLabel || "USB serial");
+    el.innerHTML = "Target: <strong></strong>";
+    el.querySelector("strong").textContent = `${dev.chip}${dev.mac && dev.mac !== "—" ? " · MAC " + dev.mac : ""} · ${port}`;
+    el.classList.remove("is-empty");
+  } else {
+    el.textContent = dev ? "Target: device not identified yet — connect + identify it first." : "Target: none — connect a device first.";
+    el.classList.add("is-empty");
+  }
 }
 function updateActionHelpers() {
   const status = state.flash.status || "idle";
@@ -309,11 +337,14 @@ function updateActionHelpers() {
 }
 function setFlashState(status) {
   state.flash.status = status;
+  if (status === "idle") $("flashProgress").hidden = true;
   refreshFlashControls();
 }
 function flashProgress(written, total) {
   const pct = total ? Math.round((written / total) * 100) : 0;
-  $("flashProgress").hidden = false;
+  const box = $("flashProgress");
+  box.hidden = false;
+  box.setAttribute("aria-valuenow", String(pct));
   $("flashBar").style.width = pct + "%";
   $("flashPct").textContent = `${pct}% (${written.toLocaleString()} / ${total.toLocaleString()} bytes)`;
 }
@@ -354,15 +385,18 @@ function renderDevices() {
     if (d.kind === "mock") { const p = document.createElement("span"); p.className = "pill pill-mock"; p.textContent = "MOCK"; nameLine.appendChild(p); }
     const feat = document.createElement("div"); feat.className = "dev-sub"; feat.textContent = d.features || "—";
     tdDev.appendChild(nameLine); tdDev.appendChild(feat);
-    const mk = (txt, cls) => { const td = document.createElement("td"); if (cls) td.className = cls; td.textContent = txt ?? "—"; return td; };
+    const mk = (txt, cls, label) => { const td = document.createElement("td"); if (cls) td.className = cls; td.dataset.label = label || ""; td.textContent = txt ?? "—"; return td; };
+    tdUse.dataset.label = "Use";
+    tdDev.dataset.label = "Device";
     const tdAct = document.createElement("td");
+    tdAct.dataset.label = "Disconnect";
     const x = document.createElement("button");
     x.type = "button"; x.className = "x-btn"; x.textContent = "×";
     x.title = "Disconnect / release port";
     x.setAttribute("aria-label", "Disconnect " + d.chip);
     x.addEventListener("click", (e) => { e.stopPropagation(); disconnectDevice(d.id); });
     tdAct.appendChild(x);
-    tr.append(tdUse, tdDev, mk(d.portLabel || "—"), mk(d.mac || "—", "mono"), mk(d.verify || "No flash yet"), tdAct);
+    tr.append(tdUse, tdDev, mk(d.portLabel || "—", "", "Port"), mk(d.mac || "—", "mono", "Chip MAC"), mk(d.verify || "No flash yet", "", "Flash check"), tdAct);
     tbody.appendChild(tr);
   }
   document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = state.flash.status === "flashing"; });
@@ -480,26 +514,44 @@ async function flashBin() {
     const dev = activeDevice();
     if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader || !dev.transport) { log("ERROR: connect + identify a device first."); return; }
   }
-  if (state.bin.needsConfirm && !window.confirm(`Layout needs confirmation: ${state.bin.layout}. Flash ${state.bin.name} at 0x${Number($("binOffset").value).toString(16)}?`)) { log("Flash cancelled at layout confirmation."); return; }
+  const offset = Number($("binOffset").value);
+  const dev = activeDevice();
+  const target = state.mode === "mock"
+    ? "the MOCK device (nothing real is written)"
+    : dev ? `${dev.chip} · MAC ${dev.mac || "—"} · ${dev.portLabel || "USB serial"}` : "no device";
+  const confirmLines = [];
+  if (state.bin.needsConfirm) confirmLines.push(`Layout needs confirmation: ${state.bin.layout}.`);
+  confirmLines.push(`Flash ${state.bin.name} (${state.bin.size.toLocaleString()} bytes) at 0x${offset.toString(16)} to ${target}?`);
+  confirmLines.push("This overwrites the flash at that offset. Back up first if you have not.");
+  if (!window.confirm(confirmLines.join("\n\n"))) { log("Flash cancelled at confirmation."); setFlashStatus("Flash cancelled.", "info"); return; }
   state.flash.cancel = false;
+  state.flash.op = "flash";
   setFlashState("flashing");
-  $("flashProgress").hidden = false;
   flashProgress(0, state.bin.size);
-  log(`Flashing ${state.bin.name} at 0x${Number($("binOffset").value).toString(16)} (${state.bin.size} bytes)…`);
+  setFlashStatus(`Flashing ${state.bin.name} at 0x${offset.toString(16)} — keep the board connected.`, "info");
+  log(`Flashing ${state.bin.name} at 0x${offset.toString(16)} (${state.bin.size} bytes)…`);
   const targetId = activeDevice()?.id || null;
   try {
     if (state.mode === "mock") await mockFlash();
     else await realFlash();
     if (state.flash.cancel) throw new Error("Flash cancelled by user");
     setFlashState("idle");
-    await verifyAfterFlash(targetId);
+    setFlashStatus("Flash written and verified. Checking for the boot banner…", "ok");
+    const bannerSeen = await verifyAfterFlash(targetId);
     if (targetId) await disconnectDevice(targetId);
+    setFlashStatus(bannerSeen
+      ? "Flash complete — boot banner seen. Reconnect + identify before the next flash or backup."
+      : "Flash complete — bytes written and MD5-checked. No boot banner in 5 s (advisory: the port often re-enumerates after reset).", bannerSeen ? "ok" : "warn");
   } catch (e) {
+    const cancelled = /cancel/i.test(e?.message || "");
     setFlashState("idle");
-    log("ERROR flashing: " + (e?.message || e));
+    log((cancelled ? "Flash cancelled: " : "ERROR flashing: ") + (e?.message || e));
     if (targetId) await disconnectDevice(targetId, { logIt: false });
+    setFlashStatus(cancelled
+      ? "Flash cancelled. Port released; device left in download mode."
+      : `Flash failed: ${e?.message || e}. Port released; device left in download mode.`, cancelled ? "warn" : "bad");
     log("Port released; device left in download mode. Reconnect + identify before re-flashing — hold BOOT, tap RESET, release BOOT if the port is unresponsive.");
-  }
+  } finally { state.flash.op = ""; }
   refreshExportState();
 }
 async function mockFlash() {
@@ -608,15 +660,18 @@ async function backupFlash() {
   if (state.mode === "mock") {
     const fake = new Uint8Array(4096).fill(0xe9);
     downloadBytes(`feather-full-flash-backup-${stamp}-mock.bin`, fake);
+    setFlashStatus("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).", "ok");
     log("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).");
     return;
   }
   const dev = activeDevice();
-  if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: connect + identify a real device first (chip must populate), then backup."); return; }
+  if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: connect + identify a real device first (chip must populate), then backup."); setFlashStatus("Backup needs a connected + identified device.", "bad"); return; }
   const loader = dev.loader;
   try {
+    if (!window.confirm("Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug.")) { log("Backup cancelled."); setFlashStatus("Backup cancelled.", "info"); setFlashState("idle"); return; }
+    state.flash.op = "backup";
     setFlashState("flashing");
-    if (!window.confirm("Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug.")) { log("Backup cancelled."); setFlashState("idle"); return; }
+    setFlashStatus("Backing up full 4 MB flash — do not unplug.", "info");
     let got = 0;
     flashProgress(0, FLASH_SIZE_BYTES);
     const t0 = performance.now();
@@ -633,14 +688,16 @@ async function backupFlash() {
     downloadBytes(`feather-full-flash-backup-${stamp}.bin`, dump);
     download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: dev.chip || null, mac: dev.mac || null, size: dump.length, sha256: hash, read_seconds: Number(dt.toFixed(1)), partitions: parts, ota_0: ota0 }, null, 2), "application/json");
     log(`Backup done: ${dump.length} bytes, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
+    setFlashStatus("Backup complete: .bin and metadata JSON downloaded.", "ok");
     await loader.after("hard_reset").catch(() => {});
     await disconnectDevice(dev.id);
     log("Hard-reset into app. Reconnect before flashing (fresh connection).");
   } catch (e) {
     log("ERROR backup: " + (e?.message || e));
+    setFlashStatus(`Backup failed: ${e?.message || e}. Port released.`, "bad");
     await disconnectDevice(dev.id, { logIt: false });
     log("Port released. Reconnect + identify before retrying the backup.");
-  } finally { setFlashState("idle"); }
+  } finally { state.flash.op = ""; setFlashState("idle"); }
 }
 
 // ---------------------------------------------------------------- measure
@@ -744,7 +801,7 @@ function drawChart() {
 }
 function setMeasureState(s) {
   $("measureState").textContent = s;
-  $("measureState").className = "pill " + (s === "measuring" ? "pill-ok" : s === "done" ? "pill-ok" : "pill-muted");
+  $("measureState").className = "pill " + (s === "measuring" ? "pill-ok" : s.startsWith("done") ? (s.endsWith("fail") ? "pill-warn" : "pill-ok") : "pill-muted");
   $("startMeasureBtn").disabled = s === "measuring";
   $("stopMeasureBtn").disabled = s !== "measuring";
 }
@@ -852,7 +909,7 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
     finishMeasure(test);
   } catch (e) {
     log("ERROR measuring: " + (e?.message || e));
-    setMeasureState("idle");
+    setMeasureState("error — see log");
     state.measuring = false;
   }
 }
@@ -1106,7 +1163,6 @@ function init() {
   const pick = () => $("binFile").click();
   $("browseBin").addEventListener("click", pick);
   dz.addEventListener("click", (e) => { if (e.target === dz) pick(); });
-  dz.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
   dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
   dz.addEventListener("drop", (e) => {
@@ -1117,16 +1173,21 @@ function init() {
   $("binFile").addEventListener("change", () => { const f = $("binFile").files?.[0]; if (f) setBin(f); });
 
   $("connectBtn").addEventListener("click", async () => {
+    setFlashStatus(state.mode === "mock" ? "Connecting mock device…" : "Connecting — pick the USB serial port in the browser dialog.", "info");
     setFlashState("connecting");
     const ok = await connectAndIdentify();
     setFlashState("idle");
-    if (!ok) log("Connect failed — see log above.");
+    const d = activeDevice();
+    if (ok && d) setFlashStatus(`Connected: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""}${d.kind === "mock" ? " (mock)" : " · " + (d.portLabel || "USB serial")}.`, "ok");
+    else if (!ok) { log("Connect failed — see log above."); setFlashStatus("Connect failed. See the log for the reason, fix it, then press Connect again.", "bad"); }
   });
   $("binOffset").addEventListener("change", refreshFlashControls);
   $("flashBtn").addEventListener("click", () => { if (actionDisabled($("flashBtn"))) return; flashBin(); });
   $("backupBtn").addEventListener("click", () => { if (actionDisabled($("backupBtn"))) return; backupFlash(); });
   $("cancelFlashBtn").addEventListener("click", () => {
     state.flash.cancel = true;
+    $("cancelFlashBtn").disabled = true;
+    setFlashStatus("Cancelling flash…", "warn");
     log("Cancel requested — aborting flash…");
   });
   $("startMeasureBtn").addEventListener("click", startMeasure);
@@ -1256,6 +1317,9 @@ function initHelpPopover() {
   document.addEventListener("focusout", (e) => {
     const trigger = triggerFor(e.target);
     if (trigger && pinned !== trigger) scheduleHide();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && visible) { pinned = null; hide(); }
   });
   document.addEventListener("click", (e) => {
     const trigger = triggerFor(e.target);
