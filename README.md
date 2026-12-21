@@ -46,6 +46,7 @@ Self-test runs mock flash → M-02 (60 s simulated) → M-03 → CSV build + val
 ## What is NOT verified here
 
 - Real-device flashing: backup verified 2026-12-19 (full 4 MB dump, hash-checked, ESP32-S3 identified); flash + CDC measurement still pending.
+- Backup digest drain/verify (the fix for the stale 16-byte frame after `readFlash`): covered by the self-test with a fake loader, not yet run against a real board. A real backup is still one full read; the old three-read backup sequence stays retired.
 - Real CDC measurement (needs sketch 02 on the board).
 - The `hello` version read-back (firmware FW-08 not done — the page records `fw_version: unreported` until then).
 - The Excel-web refresh path (dummy-folder proof, ~10 min, on Kai's account).

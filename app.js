@@ -641,6 +641,31 @@ async function verifyAfterFlash(targetId = state.activeDeviceId) {
 // fixed size is assumed. Read is read-only; device sits in download mode
 // until hard reset. No same-connection read-after-write (esptool-js 0.7.1
 // issue #273); writeFlash MD5 + boot check remain the post-flash verify.
+//
+// esptool-js 0.7.1 readFlash() stops as soon as it has `size` bytes and leaves
+// the stub's trailing 16-byte MD5 frame unread in the transport buffer. The old
+// three-read backup (partition table, timing read, full read) desynced on the
+// second read because that stale frame was read as the next command's response.
+// readFlashVerified() consumes and checks the digest so the buffer is clean and
+// the dump is verified; hard_reset after the read works for the same reason.
+async function readFlashVerified(loader, addr, size, onProgress) {
+  const dump = await loader.readFlash(addr, size, onProgress);
+  if (dump.length !== size) throw new Error(`Read returned ${dump.length} bytes, expected ${size}.`);
+  const timeout = loader.FLASH_READ_TIMEOUT || 100000;
+  let digest = null;
+  for (let i = 0; i < 4; i++) {
+    const frame = await loader.transport.read(timeout);
+    if (!(frame instanceof Uint8Array)) throw new Error("Read digest failed: " + frame);
+    if (frame.length === 0) continue;
+    digest = frame;
+    break;
+  }
+  if (!digest || digest.length !== 16) throw new Error(`Expected the 16-byte chip MD5 digest after the read, got ${digest ? digest.length : 0} bytes. Reconnect and retry.`);
+  const got = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const want = md5Hex(dump);
+  if (got !== want) throw new Error(`Read failed the chip MD5 check (chip digest ${got.slice(0, 8)}…, received data ${want.slice(0, 8)}…). Dump not saved — reconnect and retry.`);
+  return dump;
+}
 function parsePartitionTable(bytes) {
   const parts = [];
   for (let off = 0; off + 32 <= bytes.length; off += 32) {
@@ -675,9 +700,8 @@ async function backupFlash() {
     let got = 0;
     flashProgress(0, FLASH_SIZE_BYTES);
     const t0 = performance.now();
-    // Single readFlash only: esptool-js 0.7.1 leaves the stub 16-byte digest unread after each
-    // read (issue #273), so a second read on the same connection can start with stale bytes.
-    const dump = await loader.readFlash(0, FLASH_SIZE_BYTES, (packet) => { got += packet.length; flashProgress(Math.min(got, FLASH_SIZE_BYTES), FLASH_SIZE_BYTES); });
+    // One full read, then drain + verify the stub's trailing MD5 digest (see readFlashVerified).
+    const dump = await readFlashVerified(loader, 0, FLASH_SIZE_BYTES, (packet) => { got += packet.length; flashProgress(Math.min(got, FLASH_SIZE_BYTES), FLASH_SIZE_BYTES); });
     const dt = (performance.now() - t0) / 1000;
     const parts = parsePartitionTable(dump.subarray(0x8000, 0x9000));
     const ota0 = parts.find((p) => p.type === 0 && p.subtype === 0x10) || null;
@@ -686,8 +710,8 @@ async function backupFlash() {
     else log("WARNING: no ota_0 app partition (type 0, subtype 0x10) found at 0x8000 — inspect the dump before flashing.");
     const hash = await sha256Hex(dump);
     downloadBytes(`feather-full-flash-backup-${stamp}.bin`, dump);
-    download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: dev.chip || null, mac: dev.mac || null, size: dump.length, sha256: hash, read_seconds: Number(dt.toFixed(1)), partitions: parts, ota_0: ota0 }, null, 2), "application/json");
-    log(`Backup done: ${dump.length} bytes, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
+    download(`feather-full-flash-backup-${stamp}.json`, JSON.stringify({ date: new Date().toISOString(), chip: dev.chip || null, mac: dev.mac || null, size: dump.length, sha256: hash, read_seconds: Number(dt.toFixed(1)), chip_md5_verified: true, partitions: parts, ota_0: ota0 }, null, 2), "application/json");
+    log(`Backup done: ${dump.length} bytes, chip MD5 verified, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
     setFlashStatus("Backup complete: .bin and metadata JSON downloaded.", "ok");
     await loader.after("hard_reset").catch(() => {});
     await disconnectDevice(dev.id);
@@ -1079,6 +1103,15 @@ async function selfTest() {
     const parts = parsePartitionTable(pt);
     ok("partition table parse ota_0 bounds", parts.length === 2 && parts[0].offset === 0x10000 && parts[0].size === 0x2c0000 && parts[0].name === "ota_0");
     ok("md5 empty vector", md5Hex(new Uint8Array(0)) === "d41d8cd98f00b204e9800998ecf8427e");
+    const chunk = new Uint8Array([0xe9, 1, 2, 3]);
+    const digestOf = (bytes) => Uint8Array.from(md5Hex(bytes).match(/../g).map((h) => parseInt(h, 16)));
+    const fakeLoader = (frames) => ({ FLASH_READ_TIMEOUT: 50, transport: { frames, async read() { return this.frames.shift() ?? new Uint8Array(0); } }, async readFlash() { return new Uint8Array(chunk); } });
+    const lf = fakeLoader([new Uint8Array(0), digestOf(chunk)]);
+    const rd = await readFlashVerified(lf, 0, chunk.length, null);
+    ok("readFlash drains and verifies chip MD5 digest", rd.length === chunk.length && lf.transport.frames.length === 0);
+    let digestRejected = false;
+    try { await readFlashVerified(fakeLoader([new Uint8Array(16).fill(0)]), 0, chunk.length, null); } catch (e) { digestRejected = /MD5/.test(e?.message || ""); }
+    ok("readFlash rejects a wrong chip MD5 digest", digestRejected);
     state.bin = { name: "firmware-abc1234-merged.bin", size: fake.length, data: fake, sha256: await sha256Hex(fake), layout: fv.layout, offset: fv.offset, valid: true };
     $("s-commit").value = "abc1234";
     $("s-host").value = "mock";
