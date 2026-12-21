@@ -1,6 +1,6 @@
 # Toiki Web — first slice (live)
 
-**Status:** live at https://toiki-web.pages.dev/ — first slice, mock transport. Future pushes to `main` auto-deploy via Cloudflare Pages (static only, no Workers, no database, no login gate).
+**Status:** live at https://toiki-web.pages.dev/ — first slice. Future pushes to `main` auto-deploy via Cloudflare Pages (static only, no Workers, no database, no login gate).
 
 **Build spec:** `docs/WEB-TOOL-BUILD-SPEC.md` in ksl-testing/custom-controller (PR #8, merge 6e95919f).
 
@@ -26,13 +26,18 @@ On Windows you can double-click `serve.cmd` instead.
 - `index.html` — the page (Session / Flash / Measure / Export panels + log)
 - `app.js` — all logic (ES module). Mock transport + real WebSerial paths.
 - `styles.css` — dense tool UI
+- `build-components.json` — component list for the build picker (source: `custom-controller/BOM-2026-11-28.md`)
 - `vendor/esptool-js/` — pinned esptool-js 0.7.1 bundle + LICENSE + README
 - `serve.mjs` / `serve.cmd` — local static server launcher (Node built-ins only)
 
 ## Modes
 
-- **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work.
-- **Mock:** flip the Mock/Real toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
+- **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work. Real is first in the mode toggle and is selected on load.
+- **Mock (test mode):** pick Mock in the toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Mock host/port values are applied only while Mock is selected and are never restored into Real mode. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
+
+## Hardware build
+
+The Session panel lists the sensors and PCBs from `build-components.json` (from the custom-controller BOM). Tick the parts in the build. The hardware build id is `HW-` plus the picked BOM ids (for example `HW-A1-A2`), unless a custom id is filled in. The session CSV (schema v2, 21 columns) ends with a `components` column holding the picked BOM ids joined with `;`. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as the custom id.
 
 ## Verify it (no hardware needed)
 

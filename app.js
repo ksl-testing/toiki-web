@@ -8,7 +8,42 @@ import { ESPLoader, Transport } from "./vendor/esptool-js/bundle.js";
 const $ = (id) => document.getElementById(id);
 const SCHEMA_VERSION = 2;
 const TEST_VERSIONS = { "M-02": "M-02 v1", "M-03": "M-03 v1" };
-const REGISTRY_STARTERS = ["CFG-001", "CFG-002", "CFG-003"];
+const LEGACY_BUILD_MAP = {
+  "CFG-001": ["A1", "A2"],
+  "CFG-002": ["A1", "A2"],
+  "CFG-003": ["A1", "A2"],
+};
+// Component list: source is custom-controller/BOM-2026-11-28.md. build-components.json
+// is the source of truth at runtime; this copy is the fallback if the fetch fails.
+const BUILD_COMPONENTS_FALLBACK = [
+  { component_id: "A1", role: "mcu", name: "ESP32-S3 TFT Feather", part: "Adafruit 5483", phase: "" },
+  { component_id: "A2", role: "sensor", name: "BMP585", part: "Adafruit 6413", phase: "" },
+  { component_id: "A3", role: "encoder", name: "STEMMA QT encoder", part: "Adafruit 5880", phase: "" },
+  { component_id: "4692", role: "tilt", name: "LSM6DSO32", part: "Adafruit 4692", phase: "phase 2 deferred" },
+  { component_id: "4503", role: "tilt", name: "LSM6DS3TR-C", part: "Adafruit 4503", phase: "phase 2 deferred" },
+  { component_id: "SDP3x", role: "flow", name: "Sensirion SDP36/37/31/32", part: "Sensirion SDP3x", phase: "phase 3 deferred" },
+];
+let buildComponents = [];
+async function loadBuildComponents() {
+  try {
+    const res = await fetch("build-components.json", { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const data = await res.json();
+    const list = Array.isArray(data.components) ? data.components : [];
+    const clean = list.map((c) => ({
+      component_id: String(c.component_id ?? "").trim(),
+      role: String(c.role ?? "").trim(),
+      name: String(c.name ?? "").trim(),
+      part: String(c.part ?? "").trim(),
+      phase: String(c.phase ?? "").trim(),
+    })).filter((c) => c.component_id);
+    if (!clean.length) throw new Error("no components in file");
+    buildComponents = clean;
+  } catch (e) {
+    buildComponents = BUILD_COMPONENTS_FALLBACK.map((c) => ({ ...c }));
+    log("Could not load build-components.json (" + (e?.message || e) + ") — using the built-in copy.");
+  }
+}
 
 // ---------------------------------------------------------------- state
 const session4 = () => crypto.randomUUID().slice(0, 4);
@@ -104,10 +139,86 @@ function runId() {
   const commit = ($("s-commit").value.trim() || "nocommit").slice(0, 7);
   return `${sessionDate()}_${commit}_${slug($("s-host").value.trim())}_${state.sessionSuffix}`;
 }
+function componentCheckboxes() {
+  return [...document.querySelectorAll('input[name="hw-component"]')];
+}
+function selectedComponentIds() {
+  const checked = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
+  return buildComponents.map((c) => c.component_id).filter((id) => checked.has(id));
+}
+function componentsValue() { return selectedComponentIds().join(";"); }
 function hardwareBuildId() {
-  const sel = $("s-hw").value;
-  if (sel === "__custom") return $("s-hw-custom").value.trim();
-  return sel;
+  const custom = $("s-build-custom")?.value.trim() || "";
+  if (custom) return custom;
+  const ids = selectedComponentIds();
+  return ids.length ? "HW-" + ids.join("-") : "";
+}
+function setSelectedComponents(ids) {
+  const want = new Set(ids || []);
+  componentCheckboxes().forEach((cb) => { cb.checked = want.has(cb.value); });
+}
+function renderBuildPicker() {
+  const box = $("buildComponents");
+  if (!box) return;
+  box.textContent = "";
+  for (const c of buildComponents) {
+    const label = document.createElement("label");
+    label.className = "component-opt";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.name = "hw-component"; cb.value = c.component_id;
+    cb.addEventListener("change", () => { refreshBuildPreview(); refreshExportState(); persistSession(); });
+    const text = document.createElement("span");
+    const id = document.createElement("code");
+    id.textContent = c.component_id;
+    text.append(id, " " + c.name + (c.part ? " · " + c.part : "") + " · " + c.role + (c.phase ? " (" + c.phase + ")" : ""));
+    label.append(cb, text);
+    box.appendChild(label);
+  }
+}
+function refreshBuildPreview() {
+  const build = hardwareBuildId();
+  const ids = selectedComponentIds();
+  const idEl = $("buildIdText");
+  if (idEl) idEl.textContent = build || "—";
+  const preview = $("exportBuildPreview");
+  if (!preview) return;
+  preview.textContent = "";
+  const line = document.createElement("div");
+  line.textContent = "Hardware build id: " + (build || "—");
+  const line2 = document.createElement("div");
+  line2.textContent = "Components: " + (ids.length ? ids.join(";") : "none selected");
+  preview.append(line, line2);
+}
+function restoreSession(saved) {
+  if (!saved || typeof saved !== "object") return;
+  const set = (id, v) => { const el = $(id); if (el && typeof v === "string") el.value = v; };
+  // A saved mock host/port must never leak into the default Real mode.
+  if (saved["s-host"] && saved["s-host"] !== "mock") set("s-host", saved["s-host"]);
+  if (saved["s-port"] && saved["s-port"] !== "mock") set("s-port", saved["s-port"]);
+  set("s-commit", saved["s-commit"]);
+  set("s-pio", saved["s-pio"]);
+  set("s-platform", saved["s-platform"]);
+  set("s-note", saved["s-note"]);
+  let custom = typeof saved["s-build-custom"] === "string" ? saved["s-build-custom"] : "";
+  let ids = Array.isArray(saved.buildComponents) ? saved.buildComponents : null;
+  const legacy = typeof saved["s-hw"] === "string" ? saved["s-hw"] : "";
+  if (legacy === "__custom") {
+    if (!custom) custom = typeof saved["s-hw-custom"] === "string" ? saved["s-hw-custom"] : "";
+  } else if (LEGACY_BUILD_MAP[legacy]) {
+    if (!ids) ids = LEGACY_BUILD_MAP[legacy];
+    if (!custom) custom = legacy;
+  }
+  setSelectedComponents(ids || []);
+  set("s-build-custom", custom);
+  refreshBuildPreview();
+}
+function persistSession() {
+  const o = {};
+  ["s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-note", "s-build-custom"].forEach((i) => {
+    const el = $(i); if (el) o[i] = el.value;
+  });
+  o.buildComponents = selectedComponentIds();
+  try { localStorage.setItem("toiki-session", JSON.stringify(o)); } catch (_) {}
 }
 function setActionDisabled(el, disabled) {
   if (!el) return;
@@ -125,7 +236,7 @@ function refreshExportState() {
   const ok = missing.length === 0;
   const reason = "Export is disabled until: " + missing.join("; ") + ".";
   const helps = {
-    dlCsvBtn: ok ? "Download the session CSV: schema v2, 20 columns, one row per metric with session identity on every row." : reason,
+    dlCsvBtn: ok ? "Download the session CSV: schema v2, 21 columns, one row per metric with session identity on every row and picked components in the components column." : reason,
     dlTraceBtn: ok ? "Download the raw sample trace CSV for each completed measurement stop." : reason,
     dlJsonBtn: ok ? "Download the structured session JSON: identity, stops, metrics and trace file names." : reason,
     copyCsvBtn: ok ? "Copy the session CSV text to the clipboard." : reason,
@@ -138,6 +249,7 @@ function refreshExportState() {
   }
   const hint = $("exportHint");
   if (hint) hint.textContent = ok ? "Ready: every export file carries the session identity." : reason;
+  refreshBuildPreview();
 }
 
 // ---------------------------------------------------------------- browser support
@@ -175,9 +287,10 @@ function applyMode(mode, { logIt = true } = {}) {
   if (sw) sw.setAttribute("aria-checked", state.mode === "serial" ? "true" : "false");
   if (state.mode === "mock") {
     $("s-host").value = "mock";
+    if (!$("s-port").value.trim()) $("s-port").value = "mock";
   } else {
     if ($("s-host").value === "mock") $("s-host").value = "";
-    if ($("s-port").value === "mock") { $("s-port").value = ""; $("s-port").dispatchEvent(new Event("input")); }
+    if ($("s-port").value === "mock") $("s-port").value = "";
   }
   updateConnectControl();
   const prep = $("connectPrep");
@@ -188,6 +301,7 @@ function applyMode(mode, { logIt = true } = {}) {
   if (preferred && preferred.id !== state.activeDeviceId) setActiveDevice(preferred.id);
   else { renderDevices(); refreshFlashControls(); }
   computeSessionId();
+  persistSession();
   refreshExportState();
   setFlashStatus("");
   if (logIt) log("Mode: " + state.mode + ".");
@@ -915,19 +1029,20 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
 }
 
 // ---------------------------------------------------------------- export (schema v2)
-const HEADER_V2 = "schema,session_date,run_id,host,commit,pio,platform,stop,test_id,metric,kind,value,unit,verdict,evidence,source,bin_sha256,fw_version,hardware_build_id,result_id";
+const HEADER_V2 = "schema,session_date,run_id,host,commit,pio,platform,stop,test_id,metric,kind,value,unit,verdict,evidence,source,bin_sha256,fw_version,hardware_build_id,result_id,components";
 function identity() {
   return {
     schema: String(SCHEMA_VERSION),
     session_date: sessionDate(),
     run_id: runId(),
-    host: $("s-host").value.trim() || "mock",
+    host: state.mode === "mock" ? "mock" : ($("s-host").value.trim() || "unreported"),
     commit: $("s-commit").value.trim() || "nocommit",
     pio: $("s-pio").value.trim(),
     platform: $("s-platform").value.trim(),
     bin_sha256: state.bin ? state.bin.sha256 : "nofile",
     fw_version: state.device?.fwVersion || "unreported",
     hardware_build_id: hardwareBuildId(),
+    components: componentsValue(),
   };
 }
 function buildSessionRows() {
@@ -967,7 +1082,7 @@ function sessionCsv() {
     lines.push([
       r.schema, r.session_date, r.run_id, r.host, r.commit, r.pio, r.platform,
       r.stop, r.test_id, r.metric, r.kind, r.value, r.unit, r.verdict, r.evidence,
-      r.source, r.bin_sha256, r.fw_version, r.hardware_build_id, r.result_id,
+      r.source, r.bin_sha256, r.fw_version, r.hardware_build_id, r.result_id, r.components,
     ].map(csvEscape).join(","));
   }
   return { text: lines.join("\n") + "\n", rows };
@@ -997,7 +1112,7 @@ function validateCsv(text) {
   const ids = new Set();
   for (let i = 1; i < lines.length; i++) {
     const f = parseCsvLine(lines[i]);
-    if (f.length !== 20) { problems.push(`line ${i + 1}: ${f.length} fields, expected 20`); continue; }
+    if (f.length !== 21) { problems.push(`line ${i + 1}: ${f.length} fields, expected 21`); continue; }
     if (f[0] !== "2") problems.push(`line ${i + 1}: schema is ${f[0]}, expected 2`);
     if (!f[16] || f[16] === "nofile") problems.push(`line ${i + 1}: bin_sha256 missing`);
     if (!f[17]) problems.push(`line ${i + 1}: fw_version missing`);
@@ -1063,6 +1178,14 @@ async function selfTest() {
   box.hidden = false;
   window.addEventListener("error", (e) => out.push("FAIL window error: " + e.message));
   try {
+    const sw = $("modeSwitch");
+    const swOpts = [...sw.querySelectorAll(".switch-opt")];
+    ok("Real is the default mode", state.mode === "serial" && sw.getAttribute("aria-checked") === "true" && swOpts[0]?.dataset.mode === "serial");
+    $("s-host").value = ""; $("s-port").value = "";
+    restoreSession({ "s-host": "mock", "s-port": "mock" });
+    ok("saved mock host/port ignored in Real mode", $("s-host").value === "" && $("s-port").value === "", `host "${$("s-host").value}" port "${$("s-port").value}"`);
+    restoreSession({ "s-hw": "CFG-001" });
+    ok("legacy CFG-001 loads as A1;A2", componentsValue() === "A1;A2" && hardwareBuildId() === "CFG-001", `build ${hardwareBuildId()}, components ${componentsValue()}`);
     applyMode("mock", { logIt: false });
     // synthetic bin, no file picker needed
     const fake = new Uint8Array(131072).map((_, i) => (i * 7 + 3) & 0xff);
@@ -1082,7 +1205,10 @@ async function selfTest() {
     state.bin = { name: "firmware-abc1234-merged.bin", size: fake.length, data: fake, sha256: await sha256Hex(fake), layout: fv.layout, offset: fv.offset, valid: true };
     $("s-commit").value = "abc1234";
     $("s-host").value = "mock";
-    $("s-hw").value = "CFG-001";
+    setSelectedComponents(["A1", "A2", "A3"]);
+    $("s-build-custom").value = "";
+    refreshBuildPreview();
+    ok("component selection builds readable id", hardwareBuildId() === "HW-A1-A2-A3" && componentsValue() === "A1;A2;A3", `${hardwareBuildId()} / ${componentsValue()}`);
     computeSessionId();
     await mockFlash();
     ok("mock flash completes", true);
@@ -1101,7 +1227,9 @@ async function selfTest() {
     ok("M-03 rise/fall computed", m03.rise_ms !== null && m03.fall_ms !== null, `rise ${m03.rise_ms} ms, fall ${m03.fall_ms} ms`);
     const { text, rows } = sessionCsv();
     const problems = validateCsv(text);
-    ok("session CSV validates (v2, 20 cols, identity complete)", problems.length === 0, problems.slice(0, 3).join("; "));
+    ok("session CSV validates (v2, 21 cols, identity complete)", problems.length === 0, problems.slice(0, 3).join("; "));
+    const csvCols = parseCsvLine(text.split("\n")[0]);
+    ok("session CSV has components column", csvCols.length === 21 && csvCols[20] === "components" && rows.every((r) => r.components === "A1;A2;A3"), `cols ${csvCols.length}, components ${rows[0]?.components}`);
     ok("session CSV has rows for both stops", rows.length > 20, `${rows.length} rows`);
     const tc02 = traceCsv(state.stops[0]);
     const tc03 = traceCsv(state.stops[1]);
@@ -1109,6 +1237,7 @@ async function selfTest() {
     ok("each stop points at its own trace file", state.stops[0].traceFile !== state.stops[1].traceFile, `${state.stops[0].traceFile} vs ${state.stops[1].traceFile}`);
     const j = JSON.parse(sessionJson());
     ok("session JSON parses, schema 2", j.schema === 2 && j.stops.length === 2);
+    ok("session JSON includes components", j.session.components === "A1;A2;A3" && j.session.hardware_build_id === "HW-A1-A2-A3", `${j.session.hardware_build_id} / ${j.session.components}`);
     drawChart();
   } catch (e) {
     out.push("FAIL exception: " + (e?.message || e));
@@ -1123,34 +1252,25 @@ async function selfTest() {
 function init() {
   const today = new Date();
   $("s-date").value = today.toISOString().slice(0, 10);
-  $("s-host").value = state.mode === "mock" ? "mock" : "";
+  $("s-host").value = "";
+  $("s-port").value = "";
+  renderBuildPicker();
+  try { restoreSession(JSON.parse(localStorage.getItem("toiki-session") || "{}")); } catch (_) {}
   computeSessionId();
   checkBrowser();
   drawChart();
   renderDevices();
   refreshFlashControls();
+  refreshBuildPreview();
   refreshExportState();
   log("Loaded. Mode: real device.");
 
   $("modeSwitch").addEventListener("click", () => {
     applyMode(state.mode === "serial" ? "mock" : "serial");
   });
-  $("s-hw").addEventListener("change", () => {
-    $("s-hw-custom-wrap").hidden = $("s-hw").value !== "__custom";
-    refreshExportState();
-  });
-  ["s-date", "s-host", "s-commit", "s-hw-custom", "s-note"].forEach((id) =>
-    $(id).addEventListener("input", () => { computeSessionId(); refreshExportState(); }));
+  ["s-date", "s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-build-custom", "s-note"].forEach((id) =>
+    $(id).addEventListener("input", () => { computeSessionId(); refreshBuildPreview(); refreshExportState(); persistSession(); }));
   $("s-commit").addEventListener("input", () => { if (state.bin) setBin(new File([state.bin.data], state.bin.name)); });
-  const persistIds = ["s-host","s-port","s-commit","s-pio","s-platform","s-hw","s-hw-custom","s-note"];
-  try { const saved = JSON.parse(localStorage.getItem("toiki-session") || "{}");
-    persistIds.forEach((id) => { if (saved[id]) $(id).value = saved[id]; });
-    if ($("s-hw").value === "__custom") $("s-hw-custom-wrap").hidden = false;
-  } catch (_) {}
-  persistIds.forEach((id) => $(id).addEventListener("input", () => {
-    const o = {}; persistIds.forEach((i) => o[i] = $(i).value);
-    try { localStorage.setItem("toiki-session", JSON.stringify(o)); } catch (_) {}
-  }));
   window.addEventListener("beforeunload", () => { cleanupSerial(); });
   if ("serial" in navigator) navigator.serial.getPorts().then(async (ports) => {
     for (const pt of ports) { if (pt.readable) { try { await pt.close(); log("Closed a previously-open granted port on load."); } catch (_) {} } }
@@ -1344,4 +1464,4 @@ function initHelpPopover() {
 
 initHelpPopover();
 initTheme();
-init();
+loadBuildComponents().finally(init);

@@ -63,16 +63,12 @@
       <label><span>Commit</span><input id="s-commit" placeholder="short sha of the firmware build" autocomplete="off"></label>
       <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
       <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
-      <label class="wide"><span>Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Hardware configs are defined in research/hardware-registry.md (phase 0). A new tube or collar means a new config id, even on the same board.">?</button></span>
-        <select id="s-hw">
-          <option value="">— pick a config —</option>
-          <option value="CFG-001">CFG-001 · Feather 5483 + BMP585 rev B, 3×5 tube 150 mm, guide-direct, no collar</option>
-          <option value="CFG-002">CFG-002 · Feather 5483 + BMP585 rev B, 3×5 tube 300 mm, guide-direct, no collar</option>
-          <option value="CFG-003">CFG-003 · Feather 5483 + BMP585 rev B, 4×7 tube 150 mm + 3 mm reducer stub, guide-direct</option>
-          <option value="__custom">Other / new config…</option>
-        </select>
-      </label>
-      <label id="s-hw-custom-wrap" class="wide" hidden><span>Custom config id</span><input id="s-hw-custom" placeholder="e.g. CFG-004" autocomplete="off"></label>
+      <div class="wide">
+        <span class="field-label">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). The hardware build id is built from the picked components (for example HW-A1-A2), or the custom id field overrides it. Old CFG-001/002/003 sessions still load.">?</button></span>
+        <div id="buildComponents" class="component-list" role="group" aria-label="Build components"></div>
+        <label class="build-custom"><span>Custom hardware build id (optional — overrides the id built from the components)</span><input id="s-build-custom" placeholder="e.g. HW-tube-300" autocomplete="off"></label>
+        <p class="field-note">Hardware build id: <code id="buildIdText">—</code></p>
+      </div>
       <label class="wide"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
     </div>
     <p class="field-note">Session id: <code id="sessionId">—</code> · File: <code id="sessionFile">—</code></p>
@@ -84,12 +80,12 @@
   <div class="panel-body">
     <div class="mode-row">
       <span>Mode:</span>
-      <button id="modeSwitch" class="switch" type="button" role="switch" aria-checked="true" aria-label="Transport mode (Mock or Real device)">
-        <span class="switch-opt" data-mode="mock">Mock</span>
+      <button id="modeSwitch" class="switch" type="button" role="switch" aria-checked="true" aria-label="Transport mode (Real device or Mock)">
         <span class="switch-opt" data-mode="serial">Real</span>
+        <span class="switch-opt" data-mode="mock">Mock</span>
         <span class="switch-thumb" aria-hidden="true"></span>
       </button>
-      <button class="help" type="button" aria-label="About transport mode" data-help="Real talks to Feather over WebSerial. Mock simulates everything, no hardware, files marked -mock.">?</button>
+      <button class="help" type="button" aria-label="About transport mode" data-help="Real is the default and talks to the Feather over WebSerial. Mock is a test mode: it simulates everything, no hardware, files marked -mock.">?</button>
     </div>
     <div class="prep" id="connectPrep">
       <strong>Prep before connecting:</strong> put the Feather in download mode — hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, then release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port (COM6 on Windows, /dev/cu.usbmodem… on macOS).
@@ -198,12 +194,13 @@
   <summary><span class="panel-title">4 · Export</span> <span class="panel-hint">one session, one file — the record, not the workbook</span></summary>
   <div class="panel-body">
     <p class="field-note" id="exportHint"></p>
+    <div class="build-preview" id="exportBuildPreview"></div>
     <div class="actions">
       <button id="dlCsvBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Download session CSV once the prerequisites are met."><span class="btn-label">Download session CSV</span></button>
       <button id="dlTraceBtn" class="btn" type="button" aria-disabled="true" data-help="Download trace CSV once the prerequisites are met."><span class="btn-label">Download trace CSV</span></button>
       <button id="dlJsonBtn" class="btn" type="button" aria-disabled="true" data-help="Download JSON once the prerequisites are met."><span class="btn-label">Download JSON</span></button>
       <button id="copyCsvBtn" class="btn" type="button" aria-disabled="true" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy CSV to clipboard</span></button>
-      <button class="help" type="button" aria-label="Export file notes" data-help="Session CSV is the long-format result file (schema v2, 20 columns): one row per metric, identity on every row. The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
+      <button class="help" type="button" aria-label="Export file notes" data-help="Session CSV is the long-format result file (schema v2, 21 columns): one row per metric, identity on every row, and the picked BOM component ids in the components column separated by semicolons." The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
     </div>
   </div>
 </details>
