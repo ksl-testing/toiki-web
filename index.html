@@ -165,7 +165,8 @@
       <label><span>Tube length (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
       <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
     </div>
-    <details class="field-note"><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    <details class="field-note" open><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    <p>Accepted serial CSV: SEN-01 <code>t_ms,pa</code> (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run stopped before 80% of its duration, is a <strong>fail</strong> — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.</p>
     </details>
     <div class="actions">
       <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>

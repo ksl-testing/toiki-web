@@ -35,6 +35,18 @@ On Windows you can double-click `serve.cmd` instead.
 - **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work. Real is first in the mode toggle and is selected on load.
 - **Mock (test mode):** pick Mock in the toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Mock host/port values are applied only while Mock is selected and are never restored into Real mode. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
 
+## Measure serial formats
+
+Measure accepts the CSV shapes the bench sketches actually print:
+
+| Sketch | Columns | Handling |
+|---|---|---|
+| SEN-01 bring-up | `t_ms,pa` (2) | Pa converted to hPa; first sample is the baseline; EMA 0.30, deadband 0.20 hPa and span 37 hPa mirror sketch 02 so M-02/M-03 still produce metrics |
+| sketch 03 (BLE MIDI) | `t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc` (5) | used as printed |
+| sketch 02 (breath) | `t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc,tube_mm,vent_mm` (7) | used as printed |
+
+`#` comments, blank lines and the boot header are ignored; unrecognised lines are counted in `trace.bad_rows` and the first few are logged. A capture with fewer than 2 usable rows, or one stopped before 80% of the requested duration, is a **fail** — an empty trace can never pass. The serial read is cancelled at the duration limit (or on Stop), so a silent board cannot hang the page; closing the port happens before the result is shown.
+
 ## Hardware build
 
 The Session panel lists the sensors and PCBs from `build-components.json` (from the custom-controller BOM). Tick the parts in the build. The hardware build id is `HW-` plus the picked BOM ids (for example `HW-A1-A2`), unless a custom id is filled in. The session CSV (schema v2, 21 columns) ends with a `components` column holding the picked BOM ids joined with `;`. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as the custom id.

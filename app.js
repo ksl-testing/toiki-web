@@ -58,6 +58,11 @@ const state = {
   flash: { status: "idle", cancel: false, op: "" },
   measuring: false,
   measureTimer: null,
+  measureTimeout: null,
+  measureFinished: false,
+  measureRequestedS: 0,
+  measureTest: null,
+  measureBadExamples: [],
   trace: [], // { t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc, tube_mm, vent_mm }
   traceBadRows: 0,
   stops: [], // completed stops: { test, verdict, measured, metrics, traceFile, startedAt }
@@ -847,19 +852,97 @@ function median(a) {
   const s = [...a].sort((x, y) => x - y);
   return s.length ? s[Math.floor(s.length / 2)] : 0;
 }
+// Accepted serial CSV shapes (the sketches print different widths):
+//   t_ms,pa                                              SEN-01 bring-up, absolute Pa
+//   t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc               sketch 03 (BLE MIDI)
+//   t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc,tube_mm,vent_mm  sketch 02 (breath)
+// SEN-01 has no filtering or re-zero, so the page derives the sketch-02 shape:
+// first sample is the baseline, then the sketch-02 EMA/deadband/span constants.
+const SKETCH_ALPHA = 0.30;
+const SKETCH_DEADBAND_HPA = 0.20;
+const SKETCH_SPAN_HPA = 37.0;
+const MAX_SERIAL_LINE = 512;
+function classifySerialLine(line) {
+  const raw = String(line ?? "").trim();
+  if (!raw) return { type: "comment" };
+  if (raw.startsWith("#")) return { type: "comment" };
+  if (raw.length > MAX_SERIAL_LINE) return { type: "bad", reason: "line too long" };
+  const fields = raw.split(",").map((f) => f.trim());
+  const first = fields[0].toLowerCase();
+  if (first === "t_ms") {
+    const names = fields.map((f) => f.toLowerCase());
+    if (names.length === 2 && names[1] === "pa") return { type: "header", format: "pa" };
+    if ((names.length === 5 || names.length === 7) &&
+        names.slice(0, 5).join(",") === "t_ms,raw_hpa,smoothed_hpa,delta_hpa,cc") {
+      return { type: "header", format: "sketch" };
+    }
+    return { type: "bad", reason: "unknown CSV header" };
+  }
+  const numeric = fields.every((f) => f !== "" && Number.isFinite(Number(f)));
+  if (!numeric) return { type: "bad", reason: "non-numeric serial line" };
+  const nums = fields.map(Number);
+  if (nums.length === 2) return { type: "row", format: "pa", fields: nums };
+  if (nums.length === 5 || nums.length === 7) return { type: "row", format: "sketch", fields: nums };
+  return { type: "bad", reason: `${nums.length} columns (expected 2, 5 or 7)` };
+}
+class SerialTraceParser {
+  constructor(tubeMm = 0, ventMm = 0) {
+    this.tubeMm = tubeMm;
+    this.ventMm = ventMm;
+    this.format = null;
+    this.zeroHpa = null;
+    this.smoothedHpa = null;
+  }
+  parse(line) {
+    const c = classifySerialLine(line);
+    if (c.type === "comment") return c;
+    if (c.type === "header") { this.format = c.format; return c; }
+    if (c.type === "bad") return c;
+    if (this.format && this.format !== c.format) {
+      return { type: "bad", reason: `format changed from ${this.format} to ${c.format}` };
+    }
+    this.format = c.format;
+    if (c.format === "sketch") {
+      const [t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc] = c.fields;
+      return { type: "row", row: { t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc,
+        tube_mm: this.tubeMm, vent_mm: this.ventMm } };
+    }
+    const [t_ms, pa] = c.fields;
+    const rawHpa = pa / 100;
+    if (this.zeroHpa === null) {
+      this.zeroHpa = rawHpa;
+      this.smoothedHpa = rawHpa;
+    } else {
+      this.smoothedHpa += SKETCH_ALPHA * (rawHpa - this.smoothedHpa);
+    }
+    const deltaHpa = this.smoothedHpa - this.zeroHpa;
+    const gated = Math.abs(deltaHpa) < SKETCH_DEADBAND_HPA ? 0 : deltaHpa;
+    const frac = Math.max(0, Math.min(1, gated / SKETCH_SPAN_HPA));
+    return { type: "row", row: { t_ms, raw_hPa: rawHpa, smoothed_hPa: this.smoothedHpa,
+      delta_hPa: deltaHpa, cc: Math.round(frac * 127),
+      tube_mm: this.tubeMm, vent_mm: this.ventMm } };
+  }
+}
 function computeMetrics(rows, badRows) {
+  const n = rows.length;
+  const out = {
+    rows: n, bad_rows: badRows,
+    duration_s: 0, rate_hz: 0, gaps: 0,
+    pa_min: 0, pa_max: 0, pa_mean: 0, pa_p2p: 0, pa_stdev: 0,
+    rise_ms: null, fall_ms: null, cc_max: 0,
+  };
+  if (!n) return out;
   const d = rows.map((r) => r.delta_hPa * 100); // Pa
   const t = rows.map((r) => r.t_ms);
   const cc = rows.map((r) => r.cc);
-  const n = rows.length;
-  const mean = d.reduce((a, b) => a + b, 0) / Math.max(1, n);
-  const stdev = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, n));
+  const mean = d.reduce((a, b) => a + b, 0) / n;
+  const stdev = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
   const dts = [];
   for (let i = 1; i < t.length; i++) dts.push(t[i] - t[i - 1]);
-  const medDt = median(dts) || 20;
-  const gaps = dts.filter((x) => x > 2 * medDt).length;
+  const medDt = median(dts);
+  const gaps = medDt > 0 ? dts.filter((x) => x > 2 * medDt).length : 0;
   const lo = Math.min(...d), hi = Math.max(...d);
-  const exc = hi - lo;
+  const exc = Math.max(0, hi - lo);
   let riseMs = null, fallMs = null;
   if (exc > 0) {
     const l10 = lo + 0.1 * exc, l90 = lo + 0.9 * exc;
@@ -872,23 +955,28 @@ function computeMetrics(rows, badRows) {
     if (j90 >= 0 && j10 > j90) fallMs = t[j10] - t[j90];
   }
   return {
-    rows: n, bad_rows: badRows,
+    ...out,
     duration_s: n > 1 ? (t[n - 1] - t[0]) / 1000 : 0,
-    rate_hz: medDt ? 1000 / medDt : 0, gaps,
+    rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps,
     pa_min: lo, pa_max: hi, pa_mean: mean, pa_p2p: exc, pa_stdev: stdev,
-    rise_ms: riseMs, fall_ms: fallMs, cc_max: Math.max(...cc, 0),
+    rise_ms: riseMs, fall_ms: fallMs, cc_max: Math.max(...cc),
   };
 }
-function verdictFor(test, m, rows) {
+function verdictFor(test, m, rows, expectedS = null) {
+  // An empty or stalled capture is never a pass: no rows => no verdict evidence.
+  if (!m || !Number.isFinite(m.pa_p2p) || m.rows < 2 || !(m.duration_s > 0)) return "fail";
+  // A run stopped early (or a stream that died) cannot satisfy the test length.
+  if (expectedS && m.duration_s < expectedS * 0.8) return "fail";
   if (test === "M-02") return m.pa_p2p <= 11 ? "pass" : "fail"; // 0.11 hPa = 11 Pa
   // M-03: peak delta >= 1 hPa (100 Pa), CC max >= 10, return to <10% of peak
   const peak = m.pa_max;
-  if (peak < 100 || m.cc_max < 10) return "fail";
+  if (!Number.isFinite(peak) || !Number.isFinite(m.cc_max) || peak < 100 || m.cc_max < 10) return "fail";
   const tail = rows.slice(-50).map((r) => r.delta_hPa * 100);
   const tailMean = tail.reduce((a, b) => a + b, 0) / Math.max(1, tail.length);
   return tailMean < 0.1 * peak ? "pass" : "fail";
 }
 function measuredText(test, m) {
+  if (m.rows < 2) return `no usable samples (${m.rows} rows, ${m.bad_rows} bad rows)`;
   if (test === "M-02") return `p-p ${fmt(m.pa_p2p / 100)} hPa over ${fmt(m.duration_s, 1)} s, ${m.rows} rows, rate ${fmt(m.rate_hz, 1)} Hz`;
   return `peak ${fmt(m.pa_max / 100)} hPa, CC max ${m.cc_max}, rise ${m.rise_ms ?? "—"} ms, fall ${m.fall_ms ?? "—"} ms`;
 }
@@ -928,11 +1016,17 @@ function liveUpdate() {
   $("liveT").textContent = fmt(el, 1) + " s";
 }
 function finishMeasure(test) {
-  clearInterval(state.measureTimer);
+  if (state.measureFinished) return;
+  state.measureFinished = true;
   state.measuring = false;
+  clearInterval(state.measureTimer);
+  clearTimeout(state.measureTimeout);
+  state.measureTimer = null;
+  state.measureTimeout = null;
+  state.measureCancel = null;
   const rows = state.trace;
   const m = computeMetrics(rows, state.traceBadRows);
-  const verdict = verdictFor(test, m, rows);
+  const verdict = verdictFor(test, m, rows, state.measureRequestedS);
   const stop = {
     test, verdict, measured: measuredText(test, m), metrics: m,
     traceFile: traceFileNameFor(test), traceRows: rows.map((r) => ({ ...r })),
@@ -942,13 +1036,20 @@ function finishMeasure(test) {
   state.stops.push(stop);
   $("metrics").hidden = false;
   $("mVerdict").textContent = verdict.toUpperCase();
-  $("mP2p").textContent = `${fmt(m.pa_p2p / 100)} hPa (${fmt(m.pa_p2p, 1)} Pa)`;
-  $("mMean").textContent = `${fmt(m.pa_mean / 100)} / ${fmt(m.pa_stdev / 100)} hPa`;
-  $("mPeak").textContent = `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
+  $("mP2p").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_p2p / 100)} hPa (${fmt(m.pa_p2p, 1)} Pa)`;
+  $("mMean").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_mean / 100)} / ${fmt(m.pa_stdev / 100)} hPa`;
+  $("mPeak").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
   $("mRise").textContent = `${m.rise_ms ?? "—"} / ${m.fall_ms ?? "—"} ms`;
   $("mRate").textContent = `${fmt(m.rate_hz, 1)} Hz / ${m.gaps} gaps / ${m.rows} rows`;
   setMeasureState("done — " + verdict);
   log(`${test} done: ${stop.measured} → ${verdict}.`);
+  if (m.bad_rows > 0) {
+    const ex = (state.measureBadExamples || []).slice(0, 3).join(" | ");
+    log(`Ignored ${m.bad_rows} unrecognised serial line(s)${ex ? " — first: " + ex : ""}. Accepted: t_ms,pa (SEN-01) or 5/7-column sketch CSV.`);
+  }
+  if (m.rows < 2) {
+    log("No usable samples: the board must be running SEN-01 or sketch 02/03 and printing CSV rows (not just boot logs). If it is still in download mode, tap RESET and retry.");
+  }
   drawChart();
   refreshExportState();
 }
@@ -960,11 +1061,15 @@ async function startMeasure() {
   const ventMm = Number($("m-vent").value) || 0;
   state.trace = [];
   state.traceBadRows = 0;
+  state.measureBadExamples = [];
+  state.measureFinished = false;
+  state.measureRequestedS = durationS;
+  state.measureTest = test;
   state.measuring = true;
   setMeasureState("measuring");
   $("metrics").hidden = true;
   drawChart();
-  log(`Starting ${test} (${TEST_VERSIONS[test]}), ${durationS} s, tube ${tubeMm} mm, vent ${ventMm} mm. Re-zero first.`);
+  log(`Starting ${test} (${TEST_VERSIONS[test]}), ${durationS} s, tube ${tubeMm} mm, vent ${ventMm} mm.`);
   if (state.mode === "mock") {
     const full = mockTrace(test, durationS, tubeMm, ventMm);
     let i = 0;
@@ -974,57 +1079,103 @@ async function startMeasure() {
       liveUpdate();
       if (i % 5 === 0) drawChart();
     }, 20);
-    setTimeout(() => { if (state.measuring) finishMeasure(test); }, durationS * 1000 + 500);
+    state.measureTimeout = setTimeout(() => { if (state.measuring) finishMeasure(test); }, durationS * 1000 + 500);
   } else {
     await realMeasure(test, durationS, tubeMm, ventMm);
   }
 }
 async function realMeasure(test, durationS, tubeMm, ventMm) {
-  if (!("serial" in navigator)) { log("ERROR: no WebSerial — switch to Mock mode."); setMeasureState("idle"); state.measuring = false; return; }
+  if (!("serial" in navigator)) { log("ERROR: no WebSerial — switch to Mock mode."); setMeasureState("idle"); state.measuring = false; state.measureFinished = true; return; }
+  // The flash/identify connection holds the same port; release it before measuring.
+  const openReal = state.devices.filter((d) => d.kind === "real" && d.port);
+  for (const d of openReal) {
+    log("Releasing the flash/identify connection before measuring…");
+    await disconnectDevice(d.id, { logIt: true });
+  }
+  const parser = new SerialTraceParser(tubeMm, ventMm);
+  let port = null;
+  let reader = null;
   try {
-    const port = await navigator.serial.requestPort();
+    port = await navigator.serial.requestPort();
     await port.open({ baudRate: 115200 });
     state.measurePort = port;
-    const writer = port.writable.getWriter();
-    await writer.write(new TextEncoder().encode("z\n")); // re-zero
-    writer.releaseLock();
-    log("Sent re-zero (z) over serial. Reading CSV lines…");
-    const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      const writer = port.writable.getWriter();
+      await writer.write(new TextEncoder().encode("z\n")); // re-zero (sketch 02/03; SEN-01 ignores)
+      writer.releaseLock();
+      log("Sent re-zero (z) over serial (sketch 02/03; SEN-01 ignores it). Reading CSV lines…");
+    } catch (e) {
+      log("Warning: could not send re-zero, continuing: " + (e?.message || e));
+    }
+    reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
     let buf = "";
+    let cancel = false;
     const t0 = Date.now();
     const stopAt = t0 + durationS * 1000;
-    let cancel = false;
-    state.measureCancel = () => { cancel = true; reader.cancel().catch(() => {}); };
+    const abortRead = () => {
+      cancel = true;
+      try { reader.cancel().catch(() => {}); } catch (_) {}
+    };
+    state.measureCancel = abortRead;
+    // reader.read() blocks while the board is silent (boot logs only, no rows),
+    // so the duration limit and Stop cancel the pending read instead of waiting
+    // forever for a line that may never arrive.
+    state.measureTimeout = setTimeout(abortRead, durationS * 1000);
     try {
-      while (state.measuring && Date.now() < stopAt && !cancel) {
+      while (state.measuring && !cancel && Date.now() < stopAt) {
         const { value, done } = await reader.read();
         if (done) break;
         if (!value) continue;
         buf += value;
+        if (buf.length > 65536) {
+          state.traceBadRows++;
+          if (state.measureBadExamples.length < 3) state.measureBadExamples.push("serial buffer overflow without newline");
+          buf = "";
+        }
         let idx;
         while ((idx = buf.indexOf("\n")) >= 0) {
           const line = buf.slice(0, idx).trim();
           buf = buf.slice(idx + 1);
-          if (!line) continue;
-          if (line.startsWith("#")) continue; // comment, e.g. re-zero notes
-          const f = line.split(",");
-          if (f.length !== 6 || f.some((x) => x === "" || Number.isNaN(Number(x)))) { state.traceBadRows++; continue; }
-          const [t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc] = f.map(Number);
-          state.trace.push({ t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc, tube_mm: tubeMm, vent_mm: ventMm });
+          const parsed = parser.parse(line);
+          if (parsed.type === "comment" || parsed.type === "header") continue;
+          if (parsed.type === "bad") {
+            state.traceBadRows++;
+            if (state.measureBadExamples.length < 3) {
+              state.measureBadExamples.push(`${parsed.reason || "bad line"}: ${line.slice(0, 80)}`);
+            }
+            continue;
+          }
+          if (state.trace.length === 0) {
+            log(parser.format === "pa"
+              ? "First sample: SEN-01 t_ms,pa raw pressure (Pa) — baseline = first sample; EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02."
+              : "First sample: sketch CSV (t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc…).");
+          }
+          state.trace.push(parsed.row);
           liveUpdate();
         }
         drawChart();
       }
     } finally {
-      try { reader.cancel(); } catch (_) {}
+      clearTimeout(state.measureTimeout);
+      state.measureTimeout = null;
+      try { await reader.cancel(); } catch (_) {}
       try { reader.releaseLock(); } catch (_) {}
-      await port.close().catch(() => {});
+      state.measureCancel = null;
+      const closing = port;
+      port = null;
+      if (closing) { try { await closing.close(); } catch (_) {} }
+      state.measurePort = null;
     }
     finishMeasure(test);
   } catch (e) {
-    log("ERROR measuring: " + (e?.message || e));
-    setMeasureState("error — see log");
+    log(e?.name === "NotFoundError"
+      ? "No serial port selected — measurement stopped."
+      : "ERROR measuring: " + (e?.message || e));
+    setMeasureState(e?.name === "NotFoundError" ? "idle" : "error — see log");
     state.measuring = false;
+    state.measureFinished = true;
+    if (port) { try { await port.close(); } catch (_) {} }
+    state.measurePort = null;
   }
 }
 
@@ -1186,6 +1337,36 @@ async function selfTest() {
     ok("saved mock host/port ignored in Real mode", $("s-host").value === "" && $("s-port").value === "", `host "${$("s-host").value}" port "${$("s-port").value}"`);
     restoreSession({ "s-hw": "CFG-001" });
     ok("legacy CFG-001 loads as A1;A2", componentsValue() === "A1;A2" && hardwareBuildId() === "CFG-001", `build ${hardwareBuildId()}, components ${componentsValue()}`);
+    // serial CSV parser: all three sketch formats, headers, comments and bad lines
+    const p2 = new SerialTraceParser(150, 0);
+    ok("serial header t_ms,pa recognised", p2.parse("t_ms,pa").type === "header" && p2.format === "pa");
+    const paRows = [];
+    ["0,101325.00", "20,101325.20", "40,101328.00", "60,101325.00"].forEach((l) => {
+      const r = p2.parse(l);
+      if (r.type === "row") paRows.push(r.row);
+    });
+    ok("SEN-01 2-column rows parsed and converted to hPa",
+      paRows.length === 4 && Math.abs(paRows[2].raw_hPa - 1013.28) < 1e-6 && paRows[2].delta_hPa > 0,
+      `rows ${paRows.length}, delta ${fmt(paRows[2]?.delta_hPa)} hPa`);
+    const p3 = new SerialTraceParser(150, 0);
+    ok("sketch 5-column header recognised",
+      p3.parse("t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc").type === "header" && p3.format === "sketch");
+    const r5 = p3.parse("100,1013.25,1013.25,0.01,1");
+    ok("sketch 03 5-column row parsed", r5.type === "row" && r5.row.cc === 1 && r5.row.t_ms === 100);
+    const p7 = new SerialTraceParser(150, 0);
+    const r7 = p7.parse("100,1013.25,1013.25,0.01,1,150,0");
+    ok("sketch 02 7-column row parsed", r7.type === "row" && r7.row.t_ms === 100 && r7.row.tube_mm === 150);
+    const pBad = new SerialTraceParser(150, 0);
+    ok("6-column line and banner are rejected, not silently dropped",
+      pBad.parse("100,1,2,3,4,5").type === "bad" && pBad.parse("SEN-01 bring-up").type === "bad");
+    ok("comments and blank lines ignored",
+      pBad.parse("# zero = 1013.25 hPa").type === "comment" && pBad.parse("   ").type === "comment");
+    const mEmpty = computeMetrics([], 0);
+    const oneRow = { t_ms: 0, raw_hPa: 1013.25, smoothed_hPa: 1013.25, delta_hPa: 0, cc: 0, tube_mm: 150, vent_mm: 0 };
+    const mOne = computeMetrics([oneRow], 0);
+    ok("empty/1-row M-02 trace is a FAIL, never a pass",
+      verdictFor("M-02", mEmpty, [], 60) === "fail" && verdictFor("M-02", mOne, [oneRow], 60) === "fail");
+    ok("empty M-03 trace is a FAIL", verdictFor("M-03", mEmpty, [], 10) === "fail");
     applyMode("mock", { logIt: false });
     // synthetic bin, no file picker needed
     const fake = new Uint8Array(131072).map((_, i) => (i * 7 + 3) & 0xff);
@@ -1215,13 +1396,16 @@ async function selfTest() {
     state.trace = mockTrace("M-02", 60, 150, 0);
     state.traceBadRows = 0;
     const m02 = computeMetrics(state.trace, 0);
-    const v02 = verdictFor("M-02", m02, state.trace);
+    const v02 = verdictFor("M-02", m02, state.trace, 60);
     state.stops.push({ test: "M-02", verdict: v02, measured: measuredText("M-02", m02), metrics: m02, traceFile: traceFileNameFor("M-02"), traceRows: state.trace.map((r) => ({ ...r })), startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     ok("M-02 verdict is pass", v02 === "pass", `p-p ${fmt(m02.pa_p2p / 100)} hPa`);
     ok("M-02 rate ~50 Hz", m02.rate_hz > 45 && m02.rate_hz < 55, `${fmt(m02.rate_hz, 1)} Hz`);
+    const shortTrace = mockTrace("M-02", 10, 150, 0);
+    const mShort = computeMetrics(shortTrace, 0);
+    ok("M-02 stopped before the requested length fails", verdictFor("M-02", mShort, shortTrace, 60) === "fail", `duration ${fmt(mShort.duration_s, 1)} s of 60 s`);
     state.trace = mockTrace("M-03", 10, 150, 0);
     const m03 = computeMetrics(state.trace, 0);
-    const v03 = verdictFor("M-03", m03, state.trace);
+    const v03 = verdictFor("M-03", m03, state.trace, 10);
     state.stops.push({ test: "M-03", verdict: v03, measured: measuredText("M-03", m03), metrics: m03, traceFile: traceFileNameFor("M-03"), traceRows: state.trace.map((r) => ({ ...r })), startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     ok("M-03 verdict is pass", v03 === "pass", `peak ${fmt(m03.pa_max / 100)} hPa, CC max ${m03.cc_max}`);
     ok("M-03 rise/fall computed", m03.rise_ms !== null && m03.fall_ms !== null, `rise ${m03.rise_ms} ms, fall ${m03.fall_ms} ms`);
@@ -1312,11 +1496,13 @@ function init() {
   });
   $("startMeasureBtn").addEventListener("click", startMeasure);
   $("stopMeasureBtn").addEventListener("click", () => {
-    if (state.measuring) {
-      state.measuring = false;
-      if (state.measureCancel) state.measureCancel();
+    if (!state.measuring) return;
+    if (state.mode === "mock") {
       clearInterval(state.measureTimer);
-      finishMeasure($("m-test").value);
+      finishMeasure(state.measureTest || $("m-test").value);
+    } else {
+      if (state.measureCancel) state.measureCancel();
+      log("Stop requested — releasing the serial port…");
     }
   });
   $("dlCsvBtn").addEventListener("click", () => { if (actionDisabled($("dlCsvBtn"))) return; doExport("csv"); });
