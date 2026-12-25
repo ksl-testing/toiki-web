@@ -6,8 +6,15 @@
 import { ESPLoader, Transport } from "./vendor/esptool-js/bundle.js";
 
 const $ = (id) => document.getElementById(id);
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const TEST_VERSIONS = { "M-02": "M-02 v1", "M-03": "M-03 v1" };
+const TRANSPORTS = ["USB serial", "BLE MIDI", "Wi-Fi LAN RTP", "Mock"];
+const ENDPOINT_META = {
+  "USB serial": { placeholder: "e.g. /dev/cu.usbmodem… or USB 303a:1001", help: "Serial port for USB serial. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
+  "BLE MIDI": { placeholder: "BLE device name or address", help: "BLE device name or address the firmware sends MIDI from. Empty is recorded as unreported." },
+  "Wi-Fi LAN RTP": { placeholder: "host:port (e.g. 192.168.1.20:5000)", help: "Wi-Fi LAN RTP receiver address as host:port. Empty is recorded as unreported." },
+  "Mock": { placeholder: "mock", help: "Mock transport always uses endpoint mock and never talks to hardware." },
+};
 const LEGACY_BUILD_MAP = {
   "CFG-001": ["A1", "A2"],
   "CFG-002": ["A1", "A2"],
@@ -19,6 +26,9 @@ const BUILD_COMPONENTS_FALLBACK = [
   { component_id: "A1", role: "mcu", name: "ESP32-S3 TFT Feather", part: "Adafruit 5483", phase: "", flash_mb: 4 },
   { component_id: "A2", role: "sensor", name: "BMP585", part: "Adafruit 6413", phase: "" },
   { component_id: "A3", role: "encoder", name: "STEMMA QT encoder", part: "Adafruit 5880", phase: "" },
+  { component_id: "A4", role: "imu", name: "LSM6DSOW tilt IMU", part: "Adafruit 6573", phase: "" },
+  { component_id: "A5", role: "hub", name: "5-port hub", part: "Adafruit 5625", phase: "" },
+  { component_id: "A6", role: "power", name: "LiPo battery 1200mAh", part: "Adafruit 258", phase: "" },
 ];
 let buildComponents = [];
 async function loadBuildComponents() {
@@ -120,6 +130,33 @@ function fmt(n, digits = 2) {
 
 // ---------------------------------------------------------------- session
 function sessionDate() { return $("s-date").value || new Date().toISOString().slice(0, 10); }
+function transportValue() {
+  const v = $("s-transport")?.value || "USB serial";
+  return TRANSPORTS.includes(v) ? v : "USB serial";
+}
+function endpointValue() {
+  const tr = transportValue();
+  if (tr === "Mock") return "mock";
+  const explicit = $("s-endpoint")?.value.trim() || "";
+  if (explicit) return explicit;
+  if (tr === "USB serial") return $("s-port").value.trim() || "unreported";
+  return "unreported";
+}
+function syncTransportUi() {
+  const tr = transportValue();
+  const ep = $("s-endpoint");
+  if (!ep) return;
+  const meta = ENDPOINT_META[tr] || ENDPOINT_META["USB serial"];
+  ep.placeholder = meta.placeholder;
+  ep.dataset.help = meta.help;
+  ep.readOnly = tr === "Mock";
+  if (tr === "Mock") ep.value = "mock";
+  else if (ep.value === "mock") ep.value = "";
+}
+function updateSessionTransportText() {
+  const t = $("sessionTransport"); if (t) t.textContent = transportValue();
+  const e = $("sessionEndpoint"); if (e) e.textContent = endpointValue();
+}
 function sessionTimeHHmm(d = new Date()) {
   return String(d.getHours()).padStart(2, "0") + String(d.getMinutes()).padStart(2, "0");
 }
@@ -129,17 +166,20 @@ function computeSessionId() {
   state.sessionId = `${d}_${t}_${state.sessionSuffix}`;
   $("sessionId").textContent = state.sessionId;
   $("sessionFile").textContent = sessionFileName();
+  const jf = $("sessionJsonFile"); if (jf) jf.textContent = sessionJsonName();
+  updateSessionTransportText();
 }
 function sessionFileName() {
   const mock = state.mode === "mock" ? "-mock" : "";
   return `${state.sessionId}${mock}.csv`;
 }
+function sessionJsonName() { return sessionFileName().replace(/\.csv$/, ".json"); }
 function traceFileNameFor(test) {
   const mock = state.mode === "mock" ? "-mock" : "";
   return `${state.sessionId}-${test}-trace${mock}.csv`;
 }
 function runId() {
-  const commit = ($("s-commit").value.trim() || "nocommit").slice(0, 7);
+  const commit = $("s-commit").value.trim() ? $("s-commit").value.trim().slice(0, 7) : "unreported";
   return `${sessionDate()}_${commit}_${slug($("s-host").value.trim())}_${state.sessionSuffix}`;
 }
 function componentCheckboxes() {
@@ -155,6 +195,9 @@ function selectedComponents() {
 }
 function selectedComponentIds() { return selectedComponents().map((c) => c.component_id); }
 function componentsValue() { return selectedComponentIds().join(";"); }
+function componentsExportValue() {
+  return selectedComponents().map((c) => `${c.name} (${c.part || c.component_id})`).join("; ");
+}
 function canonicalStackId() {
   const parts = selectedComponents().map(componentModel);
   return parts.length ? "HW-" + parts.join("+") : "";
@@ -238,7 +281,7 @@ function refreshBuildPreview() {
   const line = document.createElement("div");
   line.textContent = "Canonical stack id: " + (build || "—") + (alias ? " · alias: " + alias : "");
   const line2 = document.createElement("div");
-  line2.textContent = "Components: " + (sel.length ? sel.map((c) => c.component_id).join(";") : "none selected");
+  line2.textContent = "Components: " + (sel.length ? componentsExportValue() : "none selected");
   preview.append(line, line2);
   updateBackupLabel();
 }
@@ -252,6 +295,9 @@ function restoreSession(saved) {
   set("s-pio", saved["s-pio"]);
   set("s-platform", saved["s-platform"]);
   set("s-note", saved["s-note"]);
+  // A saved mock transport/endpoint must never leak into the default Real mode.
+  if (saved["s-transport"] && saved["s-transport"] !== "Mock" && TRANSPORTS.includes(saved["s-transport"])) set("s-transport", saved["s-transport"]);
+  if (saved["s-endpoint"] && saved["s-endpoint"] !== "mock") set("s-endpoint", saved["s-endpoint"]);
   let custom = typeof saved["s-build-custom"] === "string" ? saved["s-build-custom"] : "";
   let ids = Array.isArray(saved.buildComponents) ? saved.buildComponents : null;
   const legacy = typeof saved["s-hw"] === "string" ? saved["s-hw"] : "";
@@ -263,11 +309,12 @@ function restoreSession(saved) {
   }
   setSelectedComponents(ids || []);
   set("s-build-custom", custom);
+  syncTransportUi();
   refreshBuildPreview();
 }
 function persistSession() {
   const o = {};
-  ["s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-note", "s-build-custom"].forEach((i) => {
+  ["s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-note", "s-build-custom", "s-transport", "s-endpoint"].forEach((i) => {
     const el = $(i); if (el) o[i] = el.value;
   });
   o.buildComponents = selectedComponentIds();
@@ -289,9 +336,9 @@ function refreshExportState() {
   const ok = missing.length === 0;
   const reason = "Export is disabled until: " + missing.join("; ") + ".";
   const helps = {
-    dlCsvBtn: ok ? "Download the session CSV: schema v2, 21 columns, one row per metric with session identity on every row and picked components in the components column." : reason,
+    dlCsvBtn: ok ? "Download the session CSV: schema v3, 24 columns, one row per metric with session identity on every row (transport + endpoint), an explicit unreported flag, verdict reasons, and picked components as names + Adafruit model." : reason,
     dlTraceBtn: ok ? "Download the raw sample trace CSV for each completed measurement stop." : reason,
-    dlJsonBtn: ok ? "Download the structured session JSON: identity, stops, metrics and trace file names." : reason,
+    dlJsonBtn: ok ? "Download the structured session JSON: identity, transport + endpoint, unreported flag, json_file name, stops, metrics, verdict reasons and trace file names." : reason,
     copyCsvBtn: ok ? "Copy the session CSV text to the clipboard." : reason,
   };
   for (const [id, help] of Object.entries(helps)) {
@@ -301,10 +348,23 @@ function refreshExportState() {
     el.dataset.help = help;
   }
   const hint = $("exportHint");
-  if (hint) hint.textContent = ok ? "Ready: every export file carries the session identity." : reason;
+  const un = identity().unreported_fields;
+  if (hint) hint.textContent = ok
+    ? "Ready: every export file carries the session identity." + (un.length ? ` Unreported fields marked: ${un.join(", ")}.` : "")
+    : reason;
   setActionDisabled($("exportMenuBtn"), !ok);
   const eh = $("exportHelpBtn"); if (eh && !ok) eh.dataset.help = reason + " Session CSV is the result record; trace CSV is raw samples; JSON is the structured session.";
+  updateUnreportedNote();
   refreshBuildPreview();
+}
+function updateUnreportedNote() {
+  const el = $("unreportedNote");
+  if (!el) return;
+  const un = identity().unreported_fields;
+  el.hidden = un.length === 0;
+  el.textContent = un.length
+    ? `Unreported: ${un.join(", ")}. The session and export record this flag; export stays allowed. Firmware version stays unreported until the firmware answers hello (FW-08).`
+    : "";
 }
 
 // ---------------------------------------------------------------- browser support
@@ -348,6 +408,12 @@ function applyMode(mode, { logIt = true } = {}) {
     if ($("s-host").value === "mock") $("s-host").value = "";
     if ($("s-port").value === "mock") $("s-port").value = "";
   }
+  const trSel = $("s-transport");
+  if (trSel) {
+    if (state.mode === "mock") trSel.value = "Mock";
+    else if (trSel.value === "Mock") trSel.value = "USB serial";
+  }
+  syncTransportUi();
   updateConnectControl();
   const prep = $("connectPrep");
   if (prep) prep.classList.toggle("is-mock", state.mode === "mock");
@@ -1059,25 +1125,48 @@ function computeMetrics(rows, badRows, expectedHz = 0) {
   }
   return {
     ...out,
-    duration_s: n > 1 ? (t[n - 1] - t[0]) / 1000 : 0,
+    // Covered run length: last timestamp - first timestamp + one sample interval.
+    duration_s: n > 1 && medDt > 0 ? (t[n - 1] - t[0] + medDt) / 1000 : 0,
     rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps,
     ...rateCheck(medDt > 0 ? 1000 / medDt : 0, expectedHz),
     pa_min: lo, pa_max: hi, pa_mean: mean, pa_p2p: exc, pa_stdev: stdev,
     rise_ms: riseMs, fall_ms: fallMs, cc_max: Math.max(...cc),
   };
 }
+// Verdict gates (round 3): a run can never PASS when
+// - the measured sample rate differs from the expected rate by more than 10%;
+// - the actual run duration is shorter than the selected protocol duration;
+// - the trace has no usable samples, or the test limits fail.
+// judgeMeasurement returns the verdict and the human-readable reasons so the
+// UI and the export can show why a run failed.
+function judgeMeasurement(test, m, rows, expectedS = null) {
+  if (!m || !Number.isFinite(m.pa_p2p) || m.rows < 2 || !(m.duration_s > 0)) {
+    return { verdict: "fail", reasons: [`no usable samples (${m?.rows ?? 0} rows, ${m?.bad_rows ?? 0} bad rows)`] };
+  }
+  const reasons = [];
+  if (m.expected_hz && m.flagged) {
+    reasons.push(`rate: measured ${fmt(m.rate_hz, 1)} Hz vs expected ${fmt(m.expected_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%, over the 10% limit)`);
+  }
+  if (expectedS && m.duration_s + 1e-6 < expectedS) {
+    reasons.push(`duration: measured ${fmt(m.duration_s, 1)} s, shorter than the selected ${expectedS} s`);
+  }
+  if (test === "M-02") {
+    if (!(m.pa_p2p <= 11)) reasons.push(`M-02: peak-to-peak ${fmt(m.pa_p2p / 100)} hPa exceeds 0.11 hPa`);
+  } else {
+    // M-03: peak delta >= 1 hPa (100 Pa), CC max >= 10, return to <10% of peak
+    const peak = m.pa_max;
+    if (!Number.isFinite(peak) || !Number.isFinite(m.cc_max) || peak < 100 || m.cc_max < 10) {
+      reasons.push(`M-03: peak ${fmt(peak / 100)} hPa / CC max ${m.cc_max} below pass limits (≥1 hPa, CC ≥10)`);
+    } else {
+      const tail = rows.slice(-50).map((r) => r.delta_hPa * 100);
+      const tailMean = tail.reduce((a, b) => a + b, 0) / Math.max(1, tail.length);
+      if (!(tailMean < 0.1 * peak)) reasons.push(`M-03: tail did not return below 10% of peak (tail mean ${fmt(tailMean / 100)} hPa)`);
+    }
+  }
+  return { verdict: reasons.length ? "fail" : "pass", reasons };
+}
 function verdictFor(test, m, rows, expectedS = null) {
-  // An empty or stalled capture is never a pass: no rows => no verdict evidence.
-  if (!m || !Number.isFinite(m.pa_p2p) || m.rows < 2 || !(m.duration_s > 0)) return "fail";
-  // A run stopped early (or a stream that died) cannot satisfy the test length.
-  if (expectedS && m.duration_s < expectedS * 0.8) return "fail";
-  if (test === "M-02") return m.pa_p2p <= 11 ? "pass" : "fail"; // 0.11 hPa = 11 Pa
-  // M-03: peak delta >= 1 hPa (100 Pa), CC max >= 10, return to <10% of peak
-  const peak = m.pa_max;
-  if (!Number.isFinite(peak) || !Number.isFinite(m.cc_max) || peak < 100 || m.cc_max < 10) return "fail";
-  const tail = rows.slice(-50).map((r) => r.delta_hPa * 100);
-  const tailMean = tail.reduce((a, b) => a + b, 0) / Math.max(1, tail.length);
-  return tailMean < 0.1 * peak ? "pass" : "fail";
+  return judgeMeasurement(test, m, rows, expectedS).verdict;
 }
 function measuredText(test, m) {
   if (m.rows < 2) return `no usable samples (${m.rows} rows, ${m.bad_rows} bad rows)`;
@@ -1138,9 +1227,11 @@ function finishMeasure(test) {
   state.measureCancel = null;
   const rows = state.trace;
   const m = computeMetrics(rows, state.traceBadRows, Number($("m-expected-rate")?.value) || 0);
-  const verdict = verdictFor(test, m, rows, state.measureRequestedS);
+  const judged = judgeMeasurement(test, m, rows, state.measureRequestedS);
+  const verdict = judged.verdict;
+  const verdictReason = judged.reasons.join("; ");
   const stop = {
-    test, verdict, measured: measuredText(test, m), metrics: m,
+    test, verdict, verdictReason, measured: measuredText(test, m), metrics: m,
     traceFile: traceFileNameFor(test), traceRows: rows.map((r) => ({ ...r })),
     startedAt: new Date().toISOString(),
     tubeMm: Number($("m-tube").value) || 0, ventMm: Number($("m-vent").value) || 0,
@@ -1148,6 +1239,9 @@ function finishMeasure(test) {
   state.stops.push(stop);
   $("metrics").hidden = false;
   $("mVerdict").textContent = verdict.toUpperCase();
+  const vrRow = $("mVerdictReasonRow");
+  if (vrRow) vrRow.hidden = !verdictReason;
+  $("mVerdictReason").textContent = verdictReason || "—";
   $("mP2p").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_p2p / 100)} hPa (${fmt(m.pa_p2p, 1)} Pa)`;
   $("mMean").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_mean / 100)} / ${fmt(m.pa_stdev / 100)} hPa`;
   $("mPeak").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
@@ -1159,7 +1253,7 @@ function finishMeasure(test) {
   updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
   if (m.flagged) log(`⚠ Sampling rate discrepancy: expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${fmt(m.discrepancy_pct, 1)}%). Check firmware ODR/oversampling settings.`);
   setMeasureState("done — " + verdict);
-  log(`${test} done: ${stop.measured} → ${verdict}.`);
+  log(`${test} done: ${stop.measured} → ${verdict}${verdictReason ? " (" + verdictReason + ")" : ""}.`);
   if (m.bad_rows > 0) {
     const ex = (state.measureBadExamples || []).slice(0, 3).join(" | ");
     log(`Ignored ${m.bad_rows} unrecognised serial line(s)${ex ? " — first: " + ex : ""}. Accepted: t_ms,pa (SEN-01) or 5/7-column sketch CSV.`);
@@ -1185,6 +1279,7 @@ async function startMeasure() {
   state.measuring = true;
   setMeasureState("measuring");
   $("metrics").hidden = true;
+  if ($("mVerdictReasonRow")) $("mVerdictReasonRow").hidden = true;
   updateRateHelper("");
   drawChart();
   log(`Starting ${test} (${TEST_VERSIONS[test]}), ${durationS} s, tube ${tubeMm} mm, vent ${ventMm} mm.`);
@@ -1307,22 +1402,40 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
   }
 }
 
-// ---------------------------------------------------------------- export (schema v2)
-const HEADER_V2 = "schema,session_date,run_id,host,commit,pio,platform,stop,test_id,metric,kind,value,unit,verdict,evidence,source,bin_sha256,fw_version,hardware_build_id,result_id,components";
+// ---------------------------------------------------------------- export (schema v3)
+const HEADER_V3 = "schema,session_date,run_id,host,transport,endpoint,commit,pio,platform,unreported,stop,test_id,metric,kind,value,unit,verdict,evidence,source,bin_sha256,fw_version,hardware_build_id,result_id,components";
 function identity() {
+  const commit = $("s-commit").value.trim();
+  const pio = $("s-pio").value.trim();
+  const platform = $("s-platform").value.trim();
+  const fw = state.device?.fwVersion && state.device.fwVersion !== "unreported" ? state.device.fwVersion : "";
+  const host = state.mode === "mock" ? "mock" : ($("s-host").value.trim() || "");
+  const transport = transportValue();
+  const endpoint = endpointValue();
+  const unreported = [];
+  if (!commit) unreported.push("commit");
+  if (!pio) unreported.push("pio");
+  if (!platform) unreported.push("platform");
+  if (!fw) unreported.push("fw_version");
+  if (!host) unreported.push("host");
+  if (endpoint === "unreported") unreported.push("endpoint");
   return {
     schema: String(SCHEMA_VERSION),
     session_date: sessionDate(),
     run_id: runId(),
-    host: state.mode === "mock" ? "mock" : ($("s-host").value.trim() || "unreported"),
-    commit: $("s-commit").value.trim() || "nocommit",
-    pio: $("s-pio").value.trim(),
-    platform: $("s-platform").value.trim(),
+    host: host || "unreported",
+    transport,
+    endpoint,
+    commit: commit || "unreported",
+    pio: pio || "unreported",
+    platform: platform || "unreported",
+    unreported: unreported.join(";"),
+    unreported_fields: unreported,
     bin_sha256: state.bin ? state.bin.sha256 : "nofile",
-    fw_version: state.device?.fwVersion || "unreported",
+    fw_version: fw || "unreported",
     hardware_build_id: hardwareBuildId(),
     build_alias: buildAlias(),
-    components: componentsValue(),
+    components: componentsExportValue(),
   };
 }
 function buildSessionRows() {
@@ -1335,6 +1448,7 @@ function buildSessionRows() {
     const push = (metric, kind, value, unit, verdict = "", source = "record") =>
       rows.push({ ...base, metric, kind, value: String(value), unit, verdict, source, result_id: uuid() });
     push("stop.verdict", "verdict", stop.verdict, "", stop.verdict);
+    push("stop.verdict_reason", "text", stop.verdictReason || "", "");
     push("stop.measured", "text", stop.measured, "");
     push("stop.evidence", "text", ev, "");
     push("test.version", "text", TEST_VERSIONS[stop.test], "");
@@ -1358,10 +1472,10 @@ function buildSessionRows() {
 }
 function sessionCsv() {
   const rows = buildSessionRows();
-  const lines = [HEADER_V2];
+  const lines = [HEADER_V3];
   for (const r of rows) {
     lines.push([
-      r.schema, r.session_date, r.run_id, r.host, r.commit, r.pio, r.platform,
+      r.schema, r.session_date, r.run_id, r.host, r.transport, r.endpoint, r.commit, r.pio, r.platform, r.unreported,
       r.stop, r.test_id, r.metric, r.kind, r.value, r.unit, r.verdict, r.evidence,
       r.source, r.bin_sha256, r.fw_version, r.hardware_build_id, r.result_id, r.components,
     ].map(csvEscape).join(","));
@@ -1389,18 +1503,25 @@ function parseCsvLine(line) {
 function validateCsv(text) {
   const problems = [];
   const lines = text.trim().split("\n");
-  if (lines[0] !== HEADER_V2) problems.push("header does not match schema v2");
+  if (lines[0] !== HEADER_V3) problems.push("header does not match schema v3");
   const ids = new Set();
   for (let i = 1; i < lines.length; i++) {
     const f = parseCsvLine(lines[i]);
-    if (f.length !== 21) { problems.push(`line ${i + 1}: ${f.length} fields, expected 21`); continue; }
-    if (f[0] !== "2") problems.push(`line ${i + 1}: schema is ${f[0]}, expected 2`);
-    if (!f[16] || f[16] === "nofile") problems.push(`line ${i + 1}: bin_sha256 missing`);
-    if (!f[17]) problems.push(`line ${i + 1}: fw_version missing`);
-    if (!f[18]) problems.push(`line ${i + 1}: hardware_build_id missing`);
-    if (!f[19]) problems.push(`line ${i + 1}: result_id missing`);
-    if (ids.has(f[19])) problems.push(`line ${i + 1}: duplicate result_id`);
-    ids.add(f[19]);
+    if (f.length !== 24) { problems.push(`line ${i + 1}: ${f.length} fields, expected 24`); continue; }
+    if (f[0] !== "3") problems.push(`line ${i + 1}: schema is ${f[0]}, expected 3`);
+    if (!f[3]) problems.push(`line ${i + 1}: host missing`);
+    if (!f[4] || !TRANSPORTS.includes(f[4])) problems.push(`line ${i + 1}: transport missing or unknown`);
+    if (!f[5]) problems.push(`line ${i + 1}: endpoint missing`);
+    if (!f[6]) problems.push(`line ${i + 1}: commit missing`);
+    if (!f[7]) problems.push(`line ${i + 1}: pio missing`);
+    if (!f[8]) problems.push(`line ${i + 1}: platform missing`);
+    if (!f[19] || f[19] === "nofile") problems.push(`line ${i + 1}: bin_sha256 missing`);
+    if (!f[20]) problems.push(`line ${i + 1}: fw_version missing`);
+    if (!f[21]) problems.push(`line ${i + 1}: hardware_build_id missing`);
+    if (!f[22]) problems.push(`line ${i + 1}: result_id missing`);
+    if (!f[23] || /^[A-Z]\d+(;[A-Z]\d+)*$/.test(f[23])) problems.push(`line ${i + 1}: components missing or bare codes`);
+    if (ids.has(f[22])) problems.push(`line ${i + 1}: duplicate result_id`);
+    ids.add(f[22]);
   }
   return problems;
 }
@@ -1413,14 +1534,25 @@ function traceCsv(stop) {
   return lines.join("\n") + "\n";
 }
 function sessionJson() {
+  const id = identity();
+  const csvFile = sessionFileName();
+  const jsonFile = sessionJsonName();
   return JSON.stringify({
     schema: SCHEMA_VERSION,
     session_id: state.sessionId,
-    session: { ...identity(), note: $("s-note").value.trim(), mode: state.mode },
+    csv_file: csvFile,
+    json_file: jsonFile,
+    session: {
+      ...id,
+      note: $("s-note").value.trim(),
+      mode: state.mode,
+      unreported_fields: id.unreported_fields,
+      files: { csv: csvFile, json: jsonFile, trace: state.stops.map((s) => s.traceFile) },
+    },
     stops: state.stops.map((s) => ({
       test: s.test, version: TEST_VERSIONS[s.test], verdict: s.verdict,
-      measured: s.measured, metrics: s.metrics, trace_file: s.traceFile,
-      tube_mm: s.tubeMm, vent_mm: s.ventMm, started_at: s.startedAt,
+      verdict_reason: s.verdictReason || "", measured: s.measured, metrics: s.metrics,
+      trace_file: s.traceFile, tube_mm: s.tubeMm, vent_mm: s.ventMm, started_at: s.startedAt,
     })),
   }, null, 2);
 }
@@ -1442,7 +1574,7 @@ function doExport(kind) {
       log(`Exported ${s.traceFile} (${s.traceRows.length} samples).`);
     }
   }
-  if (kind === "json") { download(sessionFileName().replace(/\.csv$/, ".json"), sessionJson(), "application/json"); log("Exported session JSON."); }
+  if (kind === "json") { download(sessionJsonName(), sessionJson(), "application/json"); log(`Exported ${sessionJsonName()} (JSON session record).`); }
   if (kind === "copy") {
     navigator.clipboard.writeText(text).then(
       () => log(`Copied session CSV (${rows.length} rows) to clipboard.`),
@@ -1542,19 +1674,27 @@ async function selfTest() {
     state.stops.push({ test: "M-03", verdict: v03, measured: measuredText("M-03", m03), metrics: m03, traceFile: traceFileNameFor("M-03"), traceRows: state.trace.map((r) => ({ ...r })), startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     ok("M-03 verdict is pass", v03 === "pass", `peak ${fmt(m03.pa_max / 100)} hPa, CC max ${m03.cc_max}`);
     ok("M-03 rise/fall computed", m03.rise_ms !== null && m03.fall_ms !== null, `rise ${m03.rise_ms} ms, fall ${m03.fall_ms} ms`);
+    $("s-pio").value = "6.2.0"; $("s-platform").value = "9.0.0";
+    refreshExportState();
+    ok("unreported flag is explicit; fw_version stays listed until hello read-back", identity().commit === "abc1234" && identity().pio === "6.2.0" && identity().platform === "9.0.0" && identity().unreported_fields.join(";") === "fw_version" && !$("unreportedNote").hidden && /fw_version/.test($("unreportedNote").textContent) && /Unreported fields marked: fw_version/.test($("exportHint").textContent), identity().unreported);
+    $("s-commit").value = ""; $("s-pio").value = ""; $("s-platform").value = "";
+    refreshExportState();
+    ok("empty Commit/PlatformIO/platform are marked unreported, not hidden", identity().commit === "unreported" && identity().pio === "unreported" && identity().platform === "unreported" && ["commit", "pio", "platform", "fw_version"].every((f) => identity().unreported_fields.includes(f)) && /commit/.test($("unreportedNote").textContent) && /pio/.test($("unreportedNote").textContent) && /platform/.test($("unreportedNote").textContent), identity().unreported);
+    $("s-commit").value = "abc1234"; $("s-pio").value = "6.2.0"; $("s-platform").value = "9.0.0";
+    refreshExportState();
     const { text, rows } = sessionCsv();
     const problems = validateCsv(text);
-    ok("session CSV validates (v2, 21 cols, identity complete)", problems.length === 0, problems.slice(0, 3).join("; "));
+    ok("session CSV validates (v3, 24 cols, identity complete)", problems.length === 0, problems.slice(0, 3).join("; "));
     const csvCols = parseCsvLine(text.split("\n")[0]);
-    ok("session CSV has components column", csvCols.length === 21 && csvCols[20] === "components" && rows.every((r) => r.components === "A1;A3;A2"), `cols ${csvCols.length}, components ${rows[0]?.components}`);
+    ok("session CSV has readable components, transport, endpoint and unreported columns", csvCols.length === 24 && csvCols[4] === "transport" && csvCols[5] === "endpoint" && csvCols[9] === "unreported" && csvCols[23] === "components" && rows.every((r) => r.components === "ESP32-S3 TFT Feather (Adafruit 5483); STEMMA QT encoder (Adafruit 5880); BMP585 (Adafruit 6413)") && rows.every((r) => r.transport === "Mock" && r.endpoint === "mock" && r.unreported === "fw_version"), `cols ${csvCols.length}, components ${rows[0]?.components}`);
     ok("session CSV has rows for both stops", rows.length > 20, `${rows.length} rows`);
     const tc02 = traceCsv(state.stops[0]);
     const tc03 = traceCsv(state.stops[1]);
     ok("trace CSVs have header + samples (per stop)", tc02.split("\n").length > 1000 && tc03.split("\n").length > 100, `M-02: ${tc02.split("\n").length - 2} samples, M-03: ${tc03.split("\n").length - 2} samples`);
     ok("each stop points at its own trace file", state.stops[0].traceFile !== state.stops[1].traceFile, `${state.stops[0].traceFile} vs ${state.stops[1].traceFile}`);
     const j = JSON.parse(sessionJson());
-    ok("session JSON parses, schema 2", j.schema === 2 && j.stops.length === 2);
-    ok("session JSON includes components", j.session.components === "A1;A3;A2" && j.session.hardware_build_id === "HW-5483+5880+6413", `${j.session.hardware_build_id} / ${j.session.components}`);
+    ok("session JSON parses, schema 3, logs its own JSON filename", j.schema === 3 && j.stops.length === 2 && j.json_file === j.session.files.json && /-mock\.json$/.test(j.json_file) && j.csv_file === j.session.files.csv && /-mock\.csv$/.test(j.csv_file), `csv ${j.csv_file} / json ${j.json_file}`);
+    ok("session JSON includes transport, endpoint, unreported flag and readable components", j.session.transport === "Mock" && j.session.endpoint === "mock" && j.session.unreported === "fw_version" && j.session.components === "ESP32-S3 TFT Feather (Adafruit 5483); STEMMA QT encoder (Adafruit 5880); BMP585 (Adafruit 6413)" && j.session.hardware_build_id === "HW-5483+5880+6413", `${j.session.hardware_build_id} / ${j.session.components}`);
     // in-page confirm: cancel then accept, no native dialog
     const cancelP = confirmInPage("Test?", ["line"], "Go");
     $("confirmNoBtn").click();
@@ -1563,7 +1703,7 @@ async function selfTest() {
     $("confirmYesBtn").click();
     ok("in-page confirm accept resolves true", (await acceptP) === true && $("confirmPanel").hidden);
     ok("fuzzy filter matches subsequence", fuzzyMatch("bmp585", "a2 bmp585 adafruit 6413 sensor") && fuzzyMatch("feather", "esp32-s3 tft feather") && !fuzzyMatch("xyz", "bmp585"));
-    $("componentFilter").value = "bmp"; filterComponents();
+    $("componentFilter").value = "bmp5"; filterComponents();
     const visibleRows = [...document.querySelectorAll(".component-row")].filter((tr) => !tr.hidden);
     ok("component filter narrows table", visibleRows.length === 1 && visibleRows[0].textContent.includes("BMP585"), `${visibleRows.length} visible`);
     $("componentFilter").value = ""; filterComponents();
@@ -1575,8 +1715,28 @@ async function selfTest() {
     ok("rate within 10% not flagged", !rateCheck(76, 80).flagged);
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
+    // Round 3 verdict gates: rate >10% off, short duration, gate reason in export.
+    const trace60 = mockTrace("M-02", 60, 150, 0);
+    const jRateOk = judgeMeasurement("M-02", computeMetrics(trace60, 0, 50), trace60, 60);
+    const jRateBad = judgeMeasurement("M-02", computeMetrics(trace60, 0, 80), trace60, 60);
+    ok("rate gate: 50 Hz measured vs 50 expected passes; vs 80 expected FAILs with reason", jRateOk.verdict === "pass" && jRateBad.verdict === "fail" && jRateBad.reasons.some((r) => /^rate:/.test(r) && /10% limit/.test(r)), `${jRateOk.verdict} / ${jRateBad.verdict}: ${jRateBad.reasons[0]}`);
+    const j11pct = judgeMeasurement("M-02", computeMetrics(trace60, 0, 45), trace60, 60);
+    ok("rate gate trips just over 10% (50 vs 45 Hz)", j11pct.verdict === "fail" && j11pct.reasons.some((r) => /^rate:/.test(r)), j11pct.reasons[0] || "");
+    const trace50s = mockTrace("M-02", 50, 150, 0);
+    const jShortGate = judgeMeasurement("M-02", computeMetrics(trace50s, 0, 50), trace50s, 60);
+    ok("duration gate: 50 s of selected 60 s FAILs (no 80% shortcut) with reason", jShortGate.verdict === "fail" && jShortGate.reasons.some((r) => /^duration:/.test(r) && /60 s/.test(r)), jShortGate.reasons[0] || "");
+    const trace59s = mockTrace("M-02", 59, 150, 0);
+    const jShortOne = judgeMeasurement("M-02", computeMetrics(trace59s, 0, 50), trace59s, 60);
+    ok("duration gate: 59 s of selected 60 s FAILs", jShortOne.verdict === "fail" && jShortOne.reasons.some((r) => /^duration:/.test(r)), jShortOne.reasons[0] || "");
+    const mGate = computeMetrics(trace60, 0, 80);
+    const jGate = judgeMeasurement("M-02", mGate, trace60, 60);
+    state.stops.push({ test: "M-02", verdict: jGate.verdict, verdictReason: jGate.reasons.join("; "), measured: measuredText("M-02", mGate), metrics: mGate, traceFile: "gate-trace.csv", traceRows: [], startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
+    const gateExport = sessionCsv();
+    state.stops.pop();
+    const gr = gateExport.rows.find((r) => r.metric === "stop.verdict_reason");
+    ok("gate FAIL shows FAIL + reason in the export", gateExport.rows.some((r) => r.metric === "stop.verdict" && r.value === "fail") && !!gr && /^rate:/.test(gr.value) && /10% limit/.test(gr.value), gr?.value ? gr.value.slice(0, 60) : `missing (${gateExport.rows.length} rows, ${[...new Set(gateExport.rows.map((r) => r.metric))].slice(0, 6).join(",")})`);
     const pickerRows = [...document.querySelectorAll(".component-row")];
-    ok("picker lists owned BOM parts only (no phase-2 tilt, no Sensirion)", buildComponents.length === 3 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3" && pickerRows.length === 3 && !/LSM6|4503|4692|SDP|Sensirion|phase 2/i.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
+    ok("picker lists the six owned BOM parts only (no 4503/4692/SDP, no accessories)", buildComponents.length === 6 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3;A4;A5;A6" && buildComponents.map((c) => c.part).join("|") === "Adafruit 5483|Adafruit 6413|Adafruit 5880|Adafruit 6573|Adafruit 5625|Adafruit 258" && pickerRows.length === 6 && !/4503|4692|SDP3|Sensirion/i.test(pickerRows.map((r) => r.textContent).join(" ")) && !/knob|cable/i.test(pickerRows.map((r) => r.textContent).join(" ")) && /LSM6DSOW/.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
     ok("panel titles are Firmware/Session/Monitor/Export/Debugging", ["flash", "session", "measure", "export", "logPanel"].map((id) => $(id).querySelector(".panel-title").textContent.trim()).join("/") === "Firmware/Session/Monitor/Export/Debugging");
     ok("Connect + Mock are embedded in Connected devices; no separate Mode row", $("connectBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && $("mockBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && !document.querySelector(".mode-row") && !!$("connectPrep").querySelector(".help") && $("connectBtn").textContent.trim() === "Connect + identify device");
     ok("Identity and Record are the first two session cards, Hardware build last", [...document.querySelectorAll("#session .session-layout > div")].map((d) => d.className.split(" ")[0]).join("/") === "session-fields/session-record/hardware-stack");
@@ -1630,11 +1790,23 @@ async function selfTest() {
     ok("hardware table has no horizontal scrollbar", hwWrap.scrollWidth <= hwWrap.clientWidth + 1, `${hwWrap.scrollWidth}px content / ${hwWrap.clientWidth}px wrap`);
     const hwNames = [...document.querySelectorAll(".component-name")];
     const hwRight = hwWrap.getBoundingClientRect().right;
-    ok("hardware item names show in full; overflow stays scrollable but hidden", hwNames.length === 3 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && getComputedStyle(hwWrap).overflowX === "auto" && getComputedStyle(hwWrap).scrollbarWidth === "none", hwNames.map((td) => td.textContent.trim()).join(" | "));
+    ok("hardware item names show in full; overflow stays scrollable but hidden", hwNames.length === 6 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && getComputedStyle(hwWrap).overflowX === "auto" && getComputedStyle(hwWrap).scrollbarWidth === "none", hwNames.map((td) => td.textContent.trim()).join(" | "));
     ok("hardware min column width follows longest item", Number(hwTable.style.getPropertyValue("--hw-name-ch")) === expectNameCh && Number(hwTable.style.getPropertyValue("--hw-model-ch")) === expectModelCh, `${hwTable.style.getPropertyValue("--hw-name-ch")} / ${hwTable.style.getPropertyValue("--hw-model-ch")}`);
     const firstRowH = document.querySelector(".component-row")?.getBoundingClientRect().height || 0;
     const searchH = $("componentFilter").getBoundingClientRect().height;
     ok("search icon and field sized to table rows", $("componentFilter").placeholder === "Search name, model, role" && searchH > 0 && Math.abs(searchH - firstRowH) <= 4 && !!document.querySelector("#session .search-icon"), `field ${Math.round(searchH)}px, row ${Math.round(firstRowH)}px`);
+    ok("copy buttons name the payload they copy", $("copyCsvBtn").textContent.trim() === "Copy CSV" && $("copyLogBtn").textContent.trim() === "Copy log" && $("copyCsvBtn").getAttribute("aria-label") === "Copy session CSV" && $("copyLogBtn").getAttribute("aria-label") === "Copy log");
+    ok("Transport select has exactly the four options in order", [...$("s-transport").options].map((o) => o.textContent.trim()).join("|") === "USB serial|BLE MIDI|Wi-Fi LAN RTP|Mock");
+    const trSel = $("s-transport"), epIn = $("s-endpoint");
+    trSel.value = "BLE MIDI"; trSel.dispatchEvent(new Event("change"));
+    const bleState = state.mode === "serial" && trSel.value === "BLE MIDI" && !epIn.readOnly && /BLE/.test(epIn.placeholder) && !/-mock\.csv$/.test(sessionFileName());
+    epIn.value = "Toiki-01"; epIn.dispatchEvent(new Event("input"));
+    const bleIdentity = identity().transport === "BLE MIDI" && identity().endpoint === "Toiki-01" && !identity().unreported_fields.includes("endpoint");
+    trSel.value = "Wi-Fi LAN RTP"; trSel.dispatchEvent(new Event("change"));
+    const rtpState = state.mode === "serial" && trSel.value === "Wi-Fi LAN RTP" && /host:port/.test(epIn.placeholder);
+    trSel.value = "Mock"; trSel.dispatchEvent(new Event("change"));
+    const backMock = state.mode === "mock" && trSel.value === "Mock" && epIn.readOnly && epIn.value === "mock" && identity().transport === "Mock" && identity().endpoint === "mock" && /-mock\.csv$/.test(sessionFileName()) && /-mock\.json$/.test(sessionJsonName());
+    ok("Transport/Endpoint drive mode, endpoint UI, session files and identity", bleState && bleIdentity && rtpState && backMock, `${bleState}/${bleIdentity}/${rtpState}/${backMock}`);
     refreshExportState();
     ok("download dropdown disabled state matches download", actionDisabled($("exportMenuBtn")) === actionDisabled($("dlCsvBtn")));
     $("exportMenuBtn").click();
@@ -1658,6 +1830,7 @@ function init() {
   $("s-port").value = "";
   renderBuildPicker();
   try { restoreSession(JSON.parse(localStorage.getItem("toiki-session") || "{}")); } catch (_) {}
+  syncTransportUi();
   computeSessionId();
   checkBrowser();
   drawChart();
@@ -1671,8 +1844,17 @@ function init() {
     applyMode(state.mode === "mock" ? "serial" : "mock");
   });
   $("m-expected-rate")?.addEventListener("input", () => updateRateHelper());
-  ["s-date", "s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-build-custom", "s-note"].forEach((id) =>
+  ["s-date", "s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-build-custom", "s-note", "s-endpoint"].forEach((id) =>
     $(id).addEventListener("input", () => { computeSessionId(); refreshBuildPreview(); refreshExportState(); persistSession(); }));
+  $("s-transport").addEventListener("change", () => {
+    const tr = $("s-transport").value;
+    if (tr === "Mock") { if (state.mode !== "mock") { applyMode("mock"); return; } }
+    else if (state.mode === "mock") { applyMode("serial"); $("s-transport").value = tr; }
+    syncTransportUi();
+    computeSessionId();
+    refreshExportState();
+    persistSession();
+  });
   $("s-commit").addEventListener("input", () => { if (state.bin) setBin(new File([state.bin.data], state.bin.name)); });
   window.addEventListener("beforeunload", () => { cleanupSerial(); });
   if ("serial" in navigator) navigator.serial.getPorts().then(async (ports) => {

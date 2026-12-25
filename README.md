@@ -6,7 +6,7 @@
 
 ## What this is
 
-One static page: bench coach session identity + WEB-12 flash panel (drag/drop `.bin`, WebSerial via vendored esptool-js 0.7.1) + M-02/M-03 measurement + session CSV/JSON/clipboard export. No backend, no database, no account, no install.
+One static page: bench coach session identity (including Transport and Endpoint) + WEB-12 flash panel (drag/drop `.bin`, WebSerial via vendored esptool-js 0.7.1) + M-02/M-03 measurement with verdict gates + session CSV/JSON/clipboard export. No backend, no database, no account, no install.
 
 ## Run it
 
@@ -33,7 +33,11 @@ On Windows you can double-click `serve.cmd` instead.
 ## Modes
 
 - **Real device (default):** WebSerial. Works in Chrome, Edge, Firefox 151 desktop, Chrome Android 148. Safari does not support WebSerial — the page says which browsers work. Real is first in the mode toggle and is selected on load.
-- **Mock (test mode):** pick Mock in the toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Mock host/port values are applied only while Mock is selected and are never restored into Real mode. Labelled MOCK everywhere; mock session files are named `*-mock.csv` with host `mock`.
+- **Mock (test mode):** pick Mock in the toggle for the full flow with a simulated device — mock flash, synthetic trace at ~50 Hz, mock verify. Mock host/port/transport/endpoint values are applied only while Mock is selected and are never restored into Real mode. Labelled MOCK everywhere; mock session files are named `*-mock.csv` / `*-mock.json` with host `mock`, transport `Mock`, endpoint `mock`.
+
+## Transport and endpoint
+
+The Session Identity card has a **Transport** select with exactly: USB serial, BLE MIDI, Wi-Fi LAN RTP, Mock. **Endpoint** is an input shown for all transports: USB serial falls back to the Port field, BLE MIDI takes a device name/address, Wi-Fi LAN RTP takes `host:port`, and Mock is locked to `mock`. Choosing Mock switches the page to Mock mode; choosing any other transport while in Mock mode switches back to Real mode. Today Transport and Endpoint are recorded in the session identity, CSV and JSON only — the page does not yet send or receive over BLE MIDI or Wi-Fi LAN RTP.
 
 ## Measure serial formats
 
@@ -49,7 +53,7 @@ Measure accepts the CSV shapes the bench sketches actually print:
 
 ## Hardware build
 
-The Session panel lists BOM parts only, from `build-components.json` (from the custom-controller BOM). Search by name, model/SKU/product ID, function/role, or manufacturer/distributor; click rows to tick parts in the build. The canonical stack id is `HW-` plus picked model numbers sorted and joined with `+` (for example `HW-5483+6413`); the alias is a friendly label only and never overwrites it. The session CSV (schema v2, 21 columns) ends with a `components` column holding picked BOM ids joined with `;`. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as alias.
+The Session panel lists owned BOM parts only, from `build-components.json` (six parts: Adafruit 5483, 6413, 5880, 6573, 5625, 258). Knobs and cables are accessories, not stack components, so they are not in the picker. Search by name, model/SKU/product ID, function/role, or manufacturer/distributor; click rows to tick parts in the build. The canonical stack id is `HW-` plus picked model numbers sorted and joined with `+` (for example `HW-5483+6413`); the alias is a friendly label only and never overwrites it. The session CSV (schema v3, 24 columns) has `transport`, `endpoint` and `unreported` columns, and ends with a `components` column holding picked parts as human-readable names + Adafruit model joined with `; ` (for example `ESP32-S3 TFT Feather (Adafruit 5483); BMP585 (Adafruit 6413)`), never bare BOM codes. The JSON session records its own filename (`json_file`) and the same identity. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as alias.
 
 Candidates that are not in the BOM or wishlist — for example a future flow-sensing alternative to the BMP585 — live in [`docs/alternatives.md`](docs/alternatives.md) with source, evaluation depth, decision/blockers, and cost/availability. They are not presented as final-product parts and do not appear in the build picker.
 
@@ -60,11 +64,18 @@ Candidates that are not in the BOM or wishlist — for example a future flow-sen
 http://127.0.0.1:8137/?selftest=1
 ```
 
-Self-test runs mock flash → M-02 (60 s simulated) → M-03 → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
+Self-test runs mock flash → M-02 (60 s simulated) → M-03 → verdict gates → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
+
+## Verdict gates and unreported identity
+
+A measurement never shows PASS when the measured sample rate differs from the expected rate by more than 10%, or when the run is shorter than the selected protocol duration; it shows FAIL with the reasons in the Monitor panel, the log, the CSV (`stop.verdict_reason`) and the JSON. Run duration is the timestamp span plus one sample interval. The mock trace runs at 50 Hz: set Data Rate to 50 for a passing mock run, or 80 to see the rate gate fail.
+
+Empty Commit, PlatformIO core, espressif32 platform, firmware version, host or endpoint fields are never hidden: the UI shows an `Unreported: …` line and the CSV/JSON carry the value `unreported` plus an explicit `unreported` flag column/list. Export stays allowed and the Ready hint names the unreported fields; firmware version stays unreported until the firmware answers `hello` (FW-08).
 
 ## What is NOT verified here
 
 - Real-device flashing: backup verified 2026-12-19 (full 4 MB dump, hash-checked, ESP32-S3 identified); flash + CDC measurement still pending.
 - Real CDC measurement (needs sketch 02 on the board).
+- BLE MIDI and Wi-Fi LAN RTP transports: Transport and Endpoint are recorded identity fields only; no BLE MIDI or RTP send/receive path exists yet.
 - The `hello` version read-back (firmware FW-08 not done — the page records `fw_version: unreported` until then).
 - The Excel-web refresh path (dummy-folder proof, ~10 min, on Kai's account).

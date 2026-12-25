@@ -363,7 +363,9 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .session-fields label > span, .session-record label > span {
   white-space: nowrap; padding-right: var(--s-2); font-size: var(--fs-sm); color: var(--muted);
 }
-.session-fields input, .session-record input { padding: 3px 6px; height: 26px; }
+.session-fields input, .session-fields select, .session-record input, .session-record select { padding: 3px 6px; height: 26px; }
+.session-fields input[readonly] { opacity: .75; cursor: default; }
+.unreported-note { color: var(--warn); }
 .subsection-title {
   font-size: var(--fs-sm); font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
   color: var(--muted); margin: 0; min-height: 18px; display: flex; align-items: center; gap: var(--s-3);
@@ -377,7 +379,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 
 /* Hardware table: scrollable by touch/keyboard if ever needed, scrollbar hidden, names in full */
 .component-table-wrap {
-  max-height: 148px; overflow-x: auto; overflow-y: auto;
+  max-height: 170px; overflow-x: auto; overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-md);
   scrollbar-width: none;
 }
@@ -402,7 +404,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .selected-line { font-size: var(--fs-sm); margin: 0; }
 .selected-line .btn { margin-left: var(--s-2); }
 .session-record .field-note { margin: 0; }
-.build-preview { padding: var(--s-3) 68px var(--s-3) var(--s-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; min-height: 34px; }
+.build-preview { padding: var(--s-3) 86px var(--s-3) var(--s-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; min-height: 34px; }
 .build-preview div + div { margin-top: 1px; }
 
 /* Monitor */

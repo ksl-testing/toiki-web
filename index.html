@@ -153,6 +153,13 @@
         <label><span>Date</span><input id="s-date" type="date"></label>
         <label><span>Host</span><input id="s-host" placeholder="e.g. mac-studio" autocomplete="off"></label>
         <label><span>Port</span><input id="s-port" placeholder="/dev/cu.usbmodem…" autocomplete="off"></label>
+        <label><span>Transport</span><select id="s-transport" aria-label="Transport">
+          <option value="USB serial">USB serial</option>
+          <option value="BLE MIDI">BLE MIDI</option>
+          <option value="Wi-Fi LAN RTP">Wi-Fi LAN RTP</option>
+          <option value="Mock">Mock</option>
+        </select></label>
+        <label><span>Endpoint</span><input id="s-endpoint" placeholder="e.g. /dev/cu.usbmodem… or USB 303a:1001" autocomplete="off"></label>
         <label><span>Commit</span><input id="s-commit" placeholder="short sha" autocomplete="off"></label>
         <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
         <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
@@ -161,8 +168,9 @@
         <h3 class="subsection-title">Record</h3>
         <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
         <p class="field-note stack-id">Canonical: <code id="buildIdText">—</code><br>Alias: <code id="buildAliasText">—</code></p>
-        <label class="operator-note"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
-        <p class="field-note field-note-last">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code></p>
+        <label class="operator-note"><span>Operator note <button class="help" type="button" aria-label="About operator note" data-help="Optional free-text note about this session. It is saved in the session JSON only — it does not go into the session CSV rows.">?</button></span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
+        <p class="field-note field-note-last">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code> · JSON: <code id="sessionJsonFile">—</code><br>Transport: <code id="sessionTransport">—</code> · Endpoint: <code id="sessionEndpoint">—</code></p>
+        <p class="field-note unreported-note" id="unreportedNote" hidden></p>
       </div>
       <div class="hardware-stack">
         <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the owned custom-controller BOM parts (BOM-2026-11-28.md). Deferred candidates are listed in docs/alternatives.md, not here. Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
@@ -217,6 +225,7 @@
           <div><dt>Rise / fall</dt><dd id="mRise">—</dd></div>
           <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
           <div><dt>Expected vs actual rate</dt><dd id="mRateCheck">—</dd></div>
+          <div class="wide" id="mVerdictReasonRow" hidden><dt>Verdict reason</dt><dd id="mVerdictReason">—</dd></div>
         </dl>
       </div>
     </details>
@@ -229,7 +238,7 @@
           <div class="output-wrap export-output">
             <div class="build-preview" id="exportBuildPreview"></div>
             <div class="panel-tools output-tools">
-              <button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy</span></button>
+              <button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy CSV</span></button>
             </div>
           </div>
           <div class="actions export-actions">
@@ -241,7 +250,7 @@
                 <button id="dlJsonBtn" class="btn" type="button" role="menuitem" aria-disabled="true" data-help="Download JSON once the prerequisites are met."><span class="btn-label">JSON</span></button>
               </span>
             </span>
-            <button class="help" id="exportHelpBtn" type="button" aria-label="Export file notes" data-help="Session CSV is the long-format result file (schema v2, 21 columns): one row per metric, identity on every row, and the picked BOM component ids in the components column separated by semicolons. The trace CSV is the raw samples. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
+            <button class="help" id="exportHelpBtn" type="button" aria-label="Export file notes" data-help="Session CSV is the long-format result file (schema v3, 24 columns): one row per metric, identity on every row (including transport and endpoint), an explicit unreported flag column, verdict reasons, and the picked BOM components as names + Adafruit model in the components column, separated by semicolons (never bare BOM codes). The trace CSV is the raw samples. The JSON session records its own filename (json_file) and the same identity. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
           </div>
         </div>
       </details>
@@ -253,7 +262,7 @@
           <div class="output-wrap log-output">
             <pre id="log" class="log"></pre>
             <div class="panel-tools output-tools">
-              <button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log"><span class="btn-label">Copy</span></button>
+              <button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log"><span class="btn-label">Copy log</span></button>
               <button id="clearLogBtn" class="btn btn-small btn-danger-ghost" type="button">Clear</button>
             </div>
           </div>

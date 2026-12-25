@@ -1,9 +1,12 @@
 {
-  "_comment": "Hardware components for the build picker. Owned BOM parts only (source: custom-controller/BOM-2026-11-28.md, sensors and PCBs). Update this file when that BOM changes. component_id is the BOM id, role is one of mcu, sensor, encoder. flash_mb is the board's flash size in MB, used to label backup size; leave it off when not known. Deferred parts that were never bought (phase-2 tilt sensors) and alternatives not in the BOM live in docs/alternatives.md, not here.",
+  "_comment": "Hardware components for the build picker. Six owned, testable BOM parts (source: custom-controller/BOM-2026-11-28.md; product names checked against the Adafruit product pages for the given product IDs). Update this file when that BOM changes. component_id is the BOM id, role is one of mcu, sensor, encoder, imu, hub, power. flash_mb is the board's flash size in MB, used to label backup size; leave it off when not known. Knobs and cables are accessories, not stack components, so they are not listed here. Sensirion SDP3x and the unbought phase-2 IMUs (Adafruit 4503, 4692) live in docs/alternatives.md only, never here.",
   "source": "custom-controller/BOM-2026-11-28.md",
   "components": [
     { "component_id": "A1", "role": "mcu", "name": "ESP32-S3 TFT Feather", "part": "Adafruit 5483", "phase": "", "flash_mb": 4 },
     { "component_id": "A2", "role": "sensor", "name": "BMP585", "part": "Adafruit 6413", "phase": "" },
-    { "component_id": "A3", "role": "encoder", "name": "STEMMA QT encoder", "part": "Adafruit 5880", "phase": "" }
+    { "component_id": "A3", "role": "encoder", "name": "STEMMA QT encoder", "part": "Adafruit 5880", "phase": "" },
+    { "component_id": "A4", "role": "imu", "name": "LSM6DSOW tilt IMU", "part": "Adafruit 6573", "phase": "" },
+    { "component_id": "A5", "role": "hub", "name": "5-port hub", "part": "Adafruit 5625", "phase": "" },
+    { "component_id": "A6", "role": "power", "name": "LiPo battery 1200mAh", "part": "Adafruit 258", "phase": "" }
   ]
 }

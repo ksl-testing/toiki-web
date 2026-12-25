@@ -7,6 +7,8 @@ product.
 
 ## Deferred table
 
+Note (round 3, 2026-12-25): the owned tilt IMU is the **LSM6DSOW (Adafruit 6573)**, now in the picker (BOM id A4). The two rows below (Adafruit 4503 and 4692) were never bought and stay deferred. Knobs and cables are accessories, not stack components, and are not in the picker.
+
 | Part | What it is for | Why deferred | Trigger to revisit |
 |---|---|---|---|
 | LSM6DS3TR-C (Adafruit 4503) | 6-axis IMU (accelerometer + gyroscope) for tilt or orientation sensing in a later phase | Phase-2 part; never bought. Not owned, not in the real BOM, so it must not be selectable as a build component. | A phase-2 tilt/orientation experiment is approved and the part is actually bought and added to the custom-controller BOM; then add it to `build-components.json` with its BOM id. |

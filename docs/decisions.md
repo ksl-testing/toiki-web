@@ -29,13 +29,30 @@ sorted by model number/name, joined with `+`, prefixed `HW-`
 free-text alias is a friendly label only and never overwrites the
 canonical id in exports. Legacy CFG-001/002/003 load as alias + A1/A2.
 
-## Sampling rate discrepancy flag (2026-12-24)
+## Sampling rate discrepancy and verdict gates (2026-12-24, gates 2026-12-25)
 
 Measure records expected vs actual sample rate and flags >10% discrepancy
 in the metrics, log and session CSV (`trace.expected_rate_hz`,
 `trace.rate_discrepancy_pct`). Expected defaults to 80 Hz (valid max for
 BMP585 16X oversampling); a 100 Hz expectation against an 80 Hz stream is
 exactly the kind of mismatch this surfaces instead of hiding.
+
+Round 3 turns that flag into a verdict gate: a run can never PASS when the
+measured rate is more than 10% from expected, or when the covered run
+duration (last timestamp − first timestamp + one sample interval) is shorter
+than the selected protocol duration. The old 80% duration shortcut is gone.
+Failures carry a reason string (`judgeMeasurement`) shown in Monitor, the log,
+`stop.verdict_reason` in the CSV and `verdict_reason` in the JSON.
+
+## Unreported identity fields (2026-12-25)
+
+Empty Commit, PlatformIO core, espressif32 platform, firmware version, host
+or endpoint are recorded as `unreported` (never blank or `nocommit`) and are
+listed in an explicit `unreported` CSV column / `unreported_fields` JSON
+list, with a visible `Unreported: …` line in the Session card and in the
+export Ready hint. Export is still allowed and the flag travels with the
+session, rather than blocking export forever on `fw_version` (which stays
+`unreported` until the firmware answers `hello`, FW-08).
 
 ## Future roadmap — low priority, unvetted/unscoped
 
