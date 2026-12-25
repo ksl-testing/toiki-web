@@ -53,7 +53,15 @@
 <p class="notice" id="browserNotice" hidden></p>
 
 <main>
-<details class="panel" open>
+<nav class="rail" aria-label="Sections">
+  <a href="#session"><span aria-hidden="true">1</span><em>Session</em></a>
+  <a href="#flash"><span aria-hidden="true">2</span><em>Flash</em></a>
+  <a href="#measure"><span aria-hidden="true">3</span><em>Measure</em></a>
+  <a href="#export"><span aria-hidden="true">4</span><em>Export</em></a>
+  <a href="#logPanel"><span aria-hidden="true">≡</span><em>Log</em></a>
+</nav>
+<div class="cards">
+<details class="panel" id="session" open>
   <summary><span class="panel-title">1 · Session</span> <span class="panel-hint">identity that travels with every row</span></summary>
   <div class="panel-body">
     <div class="grid">
@@ -77,7 +85,7 @@
   </div>
 </details>
 
-<details class="panel" open>
+<details class="panel" id="flash" open>
   <summary><span class="panel-title">2 · Flash</span> <span class="panel-hint">bring your own .bin — drag, check, flash, verify</span></summary>
   <div class="panel-body">
     <div class="mode-row">
@@ -102,7 +110,7 @@
         <div class="board-body">
           <div id="dropzone" class="dropzone" aria-label="Firmware image drop area">
             <p><strong>Drop a .bin here</strong> or <button id="browseBin" class="btn btn-small" type="button">browse…</button></p>
-            <p class="muted">Layout is detected from file content: merged image (partition table present) flashes at <code>0x0</code>; app image such as PlatformIO <code>firmware.bin</code> flashes at <code>0x10000</code>. Invalid or wrong-chip images are rejected. Nothing is written until you press Flash.</p>
+            <p class="muted drop-hint">Merged → <code>0x0</code> · app <code>firmware.bin</code> → <code>0x10000</code> · detected from content, nothing written until Flash.</p>
             <input id="binFile" type="file" accept=".bin" hidden>
           </div>
           <dl class="bininfo" id="binInfo" hidden>
@@ -158,7 +166,7 @@
   </div>
 </details>
 
-<details class="panel" open>
+<details class="panel" id="measure" open>
   <summary><span class="panel-title">3 · Measure</span> <span class="panel-hint">M-02 at-rest null + M-03 gentle breath</span></summary>
   <div class="panel-body">
     <div class="grid">
@@ -173,7 +181,7 @@
       <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
       <label><span>Expected sample rate (Hz)</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
     </div>
-    <details class="field-note" open><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
+    <details class="field-note"><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
     <p>Accepted serial CSV: SEN-01 <code>t_ms,pa</code> (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run stopped before 80% of its duration, is a <strong>fail</strong> — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.</p>
     </details>
     <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
@@ -201,7 +209,7 @@
   </div>
 </details>
 
-<details class="panel" open>
+<details class="panel" id="export" open>
   <summary><span class="panel-title">4 · Export</span> <span class="panel-hint">one session, one file — the record, not the workbook</span></summary>
   <div class="panel-body">
     <p class="field-note" id="exportHint"></p>
@@ -216,7 +224,8 @@
   </div>
 </details>
 
-<details class="panel log-panel" open aria-label="Log">
+</div>
+<details class="panel log-panel" id="logPanel" open aria-label="Log">
   <summary><span class="panel-title">Debug log</span> <span class="panel-hint">drag corner to resize</span></summary>
   <div class="panel-body">
     <div class="log-head"><strong>Log</strong> <button id="copyLogBtn" class="btn btn-small btn-ghost" type="button">Copy</button> <button id="clearLogBtn" class="btn btn-small btn-ghost" type="button">Clear</button></div>
