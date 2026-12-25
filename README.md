@@ -1,6 +1,6 @@
-# Toiki Web — first slice (live)
+# Toiki Web (live)
 
-**Status:** live at https://toiki-web.pages.dev/ — first slice. Future pushes to `main` auto-deploy via Cloudflare Pages (static only, no Workers, no database, no login gate).
+**Status:** live at https://toiki-web.pages.dev/. Future pushes to `main` auto-deploy via Cloudflare Pages (static only, no Workers, no database, no login gate).
 
 **Build spec:** `docs/WEB-TOOL-BUILD-SPEC.md` in ksl-testing/custom-controller (PR #8, merge 6e95919f).
 
@@ -23,7 +23,7 @@ On Windows you can double-click `serve.cmd` instead.
 
 ## Files
 
-- `index.html` — the page (Session / Flash / Measure / Export panels + log)
+- `index.html` — the page (Session / Firmware / Monitor / Export panels + Logs)
 - `app.js` — all logic (ES module). Mock transport + real WebSerial paths.
 - `styles.css` — dense tool UI
 - `build-components.json` — component list for the build picker (source: `custom-controller/BOM-2026-11-28.md`)
@@ -49,7 +49,9 @@ Measure accepts the CSV shapes the bench sketches actually print:
 
 ## Hardware build
 
-The Session panel lists the sensors and PCBs from `build-components.json` (from the custom-controller BOM). Tick the parts in the build. The hardware build id is `HW-` plus the picked BOM ids (for example `HW-A1-A2`), unless a custom id is filled in. The session CSV (schema v2, 21 columns) ends with a `components` column holding the picked BOM ids joined with `;`. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as the custom id.
+The Session panel lists BOM parts only, from `build-components.json` (from the custom-controller BOM). Search by name, model/SKU/product ID, function/role, or manufacturer/distributor; click rows to tick parts in the build. The canonical stack id is `HW-` plus picked model numbers sorted and joined with `+` (for example `HW-5483+6413`); the alias is a friendly label only and never overwrites it. The session CSV (schema v2, 21 columns) ends with a `components` column holding picked BOM ids joined with `;`. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as alias.
+
+Candidates that are not in the BOM or wishlist — for example a future flow-sensing alternative to the BMP585 — live in [`docs/alternatives.md`](docs/alternatives.md) with source, evaluation depth, decision/blockers, and cost/availability. They are not presented as final-product parts and do not appear in the build picker.
 
 ## Verify it (no hardware needed)
 

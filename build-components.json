@@ -1,12 +1,11 @@
 {
-  "_comment": "Hardware components for the build picker. Source: custom-controller/BOM-2026-11-28.md (sensors and PCBs only). Update this file when that BOM changes. component_id is the BOM id, role is one of mcu, sensor, encoder, tilt, flow. phase marks parts that are not yet in the build.",
+  "_comment": "Hardware components for the build picker. Source: custom-controller/BOM-2026-11-28.md (sensors and PCBs only). Update this file when that BOM changes. component_id is the BOM id, role is one of mcu, sensor, encoder, tilt. Alternatives not in the BOM live in docs/alternatives.md, not here. phase marks parts that are not yet in the build.",
   "source": "custom-controller/BOM-2026-11-28.md",
   "components": [
     { "component_id": "A1", "role": "mcu", "name": "ESP32-S3 TFT Feather", "part": "Adafruit 5483", "phase": "" },
     { "component_id": "A2", "role": "sensor", "name": "BMP585", "part": "Adafruit 6413", "phase": "" },
     { "component_id": "A3", "role": "encoder", "name": "STEMMA QT encoder", "part": "Adafruit 5880", "phase": "" },
     { "component_id": "4692", "role": "tilt", "name": "LSM6DSO32", "part": "Adafruit 4692", "phase": "phase 2 deferred" },
-    { "component_id": "4503", "role": "tilt", "name": "LSM6DS3TR-C", "part": "Adafruit 4503", "phase": "phase 2 deferred" },
-    { "component_id": "SDP3x", "role": "flow", "name": "Sensirion SDP36/37/31/32", "part": "Sensirion SDP3x", "phase": "phase 3 deferred" }
+    { "component_id": "4503", "role": "tilt", "name": "LSM6DS3TR-C", "part": "Adafruit 4503", "phase": "phase 2 deferred" }
   ]
 }

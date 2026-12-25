@@ -1,4 +1,4 @@
-// Custom Controller — webtool first slice
+// Custom Controller — webtool
 // Static page: flash (.bin via WebSerial/esptool-js) + measure (M-02/M-03) + export (session CSV v2).
 // No backend, no account, no CDN. Mock transport is required (WEB-TOOL.md §4) so the
 // whole flow works with no hardware. Real paths are written against esptool-js 0.7.1
@@ -21,7 +21,6 @@ const BUILD_COMPONENTS_FALLBACK = [
   { component_id: "A3", role: "encoder", name: "STEMMA QT encoder", part: "Adafruit 5880", phase: "" },
   { component_id: "4692", role: "tilt", name: "LSM6DSO32", part: "Adafruit 4692", phase: "phase 2 deferred" },
   { component_id: "4503", role: "tilt", name: "LSM6DS3TR-C", part: "Adafruit 4503", phase: "phase 2 deferred" },
-  { component_id: "SDP3x", role: "flow", name: "Sensirion SDP36/37/31/32", part: "Sensirion SDP3x", phase: "phase 3 deferred" },
 ];
 let buildComponents = [];
 async function loadBuildComponents() {
@@ -1537,6 +1536,12 @@ async function selfTest() {
     ok("rate within 10% not flagged", !rateCheck(76, 80).flagged);
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
+    ok("Sensirion SDP alternative is not in build picker", !buildComponents.some((c) => /sensirion|sdp/i.test(c.name + " " + c.part)));
+    ok("nav labels are Session/Firmware/Monitor/Export/Logs", [...document.querySelectorAll(".rail em")].map((e) => e.textContent).join("/") === "Session/Firmware/Monitor/Export/Logs");
+    ok("search placeholder names searchable fields", $("componentFilter").placeholder === "Search by Name, Model/SKU/ProductID, Function/Role, Manufacturer/Distributor");
+    $("exportMenuBtn").click();
+    ok("export split menu expands trace/JSON", !$("exportMenu").hidden && !!$("dlTraceBtn") && !!$("dlJsonBtn"));
+    $("exportMenuBtn").click();
     drawChart();
   } catch (e) {
     out.push("FAIL exception: " + (e?.message || e));
@@ -1632,6 +1637,19 @@ function init() {
   $("copyLogBtn")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
   $("clearLogBtn").addEventListener("click", () => { $("log").textContent = ""; });
 
+  $("exportMenuBtn")?.addEventListener("click", () => {
+    const menu = $("exportMenu"); const open = menu.hidden;
+    menu.hidden = !open; $("exportMenuBtn").setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.addEventListener("click", (e) => {
+    const menu = $("exportMenu");
+    if (menu && !menu.hidden && !e.target.closest(".split-download")) { menu.hidden = true; $("exportMenuBtn")?.setAttribute("aria-expanded", "false"); }
+  });
+  $("railToggle")?.addEventListener("click", () => {
+    const rail = document.querySelector(".rail"); const open = rail.classList.toggle("expanded");
+    $("railToggle").setAttribute("aria-expanded", open ? "true" : "false");
+    $("railToggle").textContent = open ? "«" : "»";
+  });
   if (new URLSearchParams(location.search).has("selftest")) selfTest();
 }
 // ---------------------------------------------------------------- theme + hover help

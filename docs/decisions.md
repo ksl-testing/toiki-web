@@ -63,3 +63,11 @@ for harnesses to query than files in the repo. Revisit if collaborators
 join, if issue volume from external users appears, or if TASKS.json
 stops being readable at a glance. This is a deferral, not a rejection of
 kanban in principle.
+
+## One-page hierarchy (2026-12-24)
+
+Thin collapsed rail by default (Session/Firmware/Monitor/Export/Logs, expands
+on hover/focus/toggle), compact label+input session fields, hardware stack
+beside notes, split Download button, copy icons in output/log. Goal: barely
+scroll, every control's importance matches its space. Alternatives not in the
+BOM live in `docs/alternatives.md`, never in the picker or README front matter.
