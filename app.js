@@ -285,6 +285,8 @@ function refreshExportState() {
   }
   const hint = $("exportHint");
   if (hint) hint.textContent = ok ? "Ready: every export file carries the session identity." : reason;
+  setActionDisabled($("exportMenuBtn"), !ok);
+  const eh = $("exportHelpBtn"); if (eh && !ok) eh.dataset.help = reason + " Session CSV is the result record; trace CSV is raw samples; JSON is the structured session.";
   refreshBuildPreview();
 }
 
@@ -437,7 +439,7 @@ function refreshFlashControls() {
   const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified && dev.loader);
   setActionDisabled($("flashBtn"), busy || !state.bin || state.bin.valid === false || !ready);
   setActionDisabled($("backupBtn"), busy || !ready);
-  $("cancelFlashBtn").disabled = status !== "flashing" || state.flash.op !== "flash";
+  const cancelBtn = $("cancelFlashBtn"); cancelBtn.disabled = status !== "flashing" || state.flash.op !== "flash"; cancelBtn.hidden = cancelBtn.disabled;
   $("connectBtn").disabled = status === "flashing" || status === "connecting";
   const ms = $("modeSwitch"); if (ms) ms.disabled = status === "flashing";
   document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing"; });
@@ -1537,7 +1539,12 @@ async function selfTest() {
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
     ok("Sensirion SDP alternative is not in build picker", !buildComponents.some((c) => /sensirion|sdp/i.test(c.name + " " + c.part)));
-    ok("nav labels are Session/Firmware/Monitor/Export/Logs", [...document.querySelectorAll(".rail em")].map((e) => e.textContent).join("/") === "Session/Firmware/Monitor/Export/Logs");
+    ok("nav labels are Firmware/Session/Monitor/Ledger/Debug", [...document.querySelectorAll(".rail em")].map((e) => e.textContent).join("/") === "Firmware/Session/Monitor/Ledger/Debug");
+    ok("connect precedes session and bin follows device", $("flash").compareDocumentPosition($("session")) & Node.DOCUMENT_POSITION_FOLLOWING && $("connectBtn").compareDocumentPosition($("dropzone")) & Node.DOCUMENT_POSITION_FOLLOWING);
+    ok("cancel hidden until flashing", $("cancelFlashBtn").hidden);
+    ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 5);
+    refreshExportState();
+    ok("download dropdown disabled state matches download", actionDisabled($("exportMenuBtn")) === actionDisabled($("dlCsvBtn")));
     ok("search placeholder names searchable fields", $("componentFilter").placeholder === "Search by Name, Model/SKU/ProductID, Function/Role, Manufacturer/Distributor");
     $("exportMenuBtn").click();
     ok("export split menu expands trace/JSON", !$("exportMenu").hidden && !!$("dlTraceBtn") && !!$("dlJsonBtn"));
@@ -1633,11 +1640,12 @@ function init() {
   $("dlCsvBtn").addEventListener("click", () => { if (actionDisabled($("dlCsvBtn"))) return; doExport("csv"); });
   $("dlTraceBtn").addEventListener("click", () => { if (actionDisabled($("dlTraceBtn"))) return; doExport("trace"); });
   $("dlJsonBtn").addEventListener("click", () => { if (actionDisabled($("dlJsonBtn"))) return; doExport("json"); });
-  $("copyCsvBtn").addEventListener("click", () => { if (actionDisabled($("copyCsvBtn"))) return; doExport("copy"); });
-  $("copyLogBtn")?.addEventListener("click", async () => { try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
-  $("clearLogBtn").addEventListener("click", () => { $("log").textContent = ""; });
+  $("copyCsvBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (actionDisabled($("copyCsvBtn"))) return; doExport("copy"); });
+  $("copyLogBtn")?.addEventListener("click", async (e) => { e.preventDefault(); e.stopPropagation(); try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
+  $("clearLogBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); $("log").textContent = ""; });
 
   $("exportMenuBtn")?.addEventListener("click", () => {
+    if (actionDisabled($("exportMenuBtn"))) return;
     const menu = $("exportMenu"); const open = menu.hidden;
     menu.hidden = !open; $("exportMenuBtn").setAttribute("aria-expanded", open ? "true" : "false");
   });
