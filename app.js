@@ -190,7 +190,8 @@ function renderBuildPicker() {
     cb.setAttribute("aria-label", "Select " + c.name);
     tdCheck.appendChild(cb);
     const tdName = document.createElement("td"); tdName.className = "component-name";
-    tdName.textContent = c.name + (c.phase ? " (" + c.phase + ")" : "");
+    tdName.textContent = c.name;
+    if (c.phase) { const ph = document.createElement("span"); ph.className = "component-phase"; ph.textContent = " (" + c.phase + ")"; tdName.appendChild(ph); }
     const tdModel = document.createElement("td"); tdModel.className = "component-model";
     tdModel.textContent = c.part || c.component_id;
     const tdRole = document.createElement("td"); tdRole.className = "component-role"; tdRole.textContent = c.role;
@@ -1648,7 +1649,12 @@ function initTheme() {
   let saved = "auto";
   try { saved = localStorage.getItem("toiki-theme") || "auto"; } catch (_) {}
   apply(saved);
-  opts.forEach((o) => o.addEventListener("click", () => apply(o.dataset.themeValue)));
+  const toggle = $("themeDrawerToggle");
+  const setOpen = (open) => { wrap.classList.toggle("open", open); toggle?.setAttribute("aria-expanded", open ? "true" : "false"); };
+  toggle?.addEventListener("click", () => setOpen(!wrap.classList.contains("open")));
+  wrap.addEventListener("mouseleave", () => setOpen(false));
+  document.addEventListener("click", (e) => { if (!wrap.contains(e.target)) setOpen(false); });
+  opts.forEach((o) => o.addEventListener("click", () => { apply(o.dataset.themeValue); setOpen(false); }));
 }
 
 function initHelpPopover() {

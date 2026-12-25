@@ -397,3 +397,37 @@ main>.rail,main>.cards,main>.log-panel{grid-row:1}
 main>.foot{grid-row:2}
 @media(max-width:1179px){main>.log-panel{grid-column:2;grid-row:2}main>.foot{grid-column:2;grid-row:3}}
 @media(min-width:1180px){main>.log-panel{grid-column:3;grid-row:1}}
+
+/* Header + hardware table hierarchy fix */
+.topbar{align-items:center;min-height:52px}
+.brand{min-width:0}.brand>div{min-width:0}.brand h1{line-height:1.15}.brand .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topmeta{flex:none}
+.theme-switch{overflow:hidden;transition:width .18s ease}
+.theme-drawer-toggle{order:99;width:22px;height:28px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--muted);font-size:15px;font-weight:400;cursor:pointer;line-height:1}
+.theme-switch:hover .theme-drawer-toggle,.theme-switch:focus-within .theme-drawer-toggle,.theme-switch.open .theme-drawer-toggle{color:var(--text);font-weight:800}
+.theme-opt[aria-pressed="true"]{order:-1}
+.theme-switch:not(:hover):not(:focus-within):not(.open) .theme-opt[aria-pressed="false"]{display:none}
+.theme-drawer-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.grid>.wide{grid-column:1/-1;min-width:0}
+#componentFilter{width:100%}
+.component-table-wrap{overflow-x:hidden;overflow-y:auto;width:100%}
+.component-table{table-layout:fixed;width:100%}
+.component-row{white-space:normal}
+.component-row td{max-width:none;overflow:visible;text-overflow:clip;white-space:nowrap;vertical-align:middle}
+.component-row td:first-child{width:34px;text-align:center}
+.component-name{width:auto}
+.component-model{width:150px}
+.component-role{width:90px;text-transform:capitalize}
+.component-row.selected{background:var(--drag-bg);box-shadow:inset 3px 0 0 var(--accent)}
+.component-row.selected td{color:var(--text)}
+@media(max-width:700px){
+ .component-model{width:118px}.component-role{width:68px}
+ .component-row td{padding:6px 5px;font-size:12.5px}
+ .brand .sub{display:none}
+}
+@media(max-width:480px){
+ .component-role{display:none}
+ .component-model{width:104px}
+}
+.component-phase{color:var(--muted);font-size:12px}
+@media(max-width:820px){.component-phase{display:none}}
