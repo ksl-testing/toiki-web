@@ -178,6 +178,12 @@ function renderBuildPicker() {
   const box = $("buildComponents");
   if (!box) return;
   const prev = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
+  const longest = (fn) => Math.max(0, ...buildComponents.map((c) => String(fn(c) || "").length));
+  const table = box.closest(".component-table");
+  if (table) {
+    table.style.setProperty("--hw-name-ch", String(longest((c) => c.name) + 2));
+    table.style.setProperty("--hw-model-ch", String(longest((c) => c.part || c.component_id) + 2));
+  }
   box.textContent = "";
   for (const c of sortedComponents(buildComponents)) {
     const tr = document.createElement("tr");
@@ -313,7 +319,7 @@ function updateConnectControl() {
   if (!btn) return;
   const label = btn.querySelector(".btn-label");
   const connecting = state.flash.status === "connecting";
-  const text = connecting ? "Connecting…" : state.mode === "mock" ? "Connect mock device" : "Connect + identify device";
+  const text = connecting ? "Connecting…" : "Connect + identify device";
   if (label) label.textContent = text; else btn.textContent = text;
   btn.dataset.help = state.mode === "mock"
     ? "Adds a simulated Feather ESP32-S3 so the full flash, measure and export flow can run without hardware. Files are marked -mock."
@@ -321,8 +327,9 @@ function updateConnectControl() {
 }
 function applyMode(mode, { logIt = true } = {}) {
   state.mode = mode === "mock" ? "mock" : "serial";
-  const sw = $("modeSwitch");
-  if (sw) sw.setAttribute("aria-checked", state.mode === "serial" ? "true" : "false");
+  const mb = $("mockBtn");
+  if (mb) { mb.setAttribute("aria-pressed", state.mode === "mock" ? "true" : "false"); mb.classList.toggle("is-active", state.mode === "mock"); }
+  const mn = $("mockNote"); if (mn) mn.hidden = state.mode !== "mock";
   if (state.mode === "mock") {
     $("s-host").value = "mock";
     if (!$("s-port").value.trim()) $("s-port").value = "mock";
@@ -441,7 +448,7 @@ function refreshFlashControls() {
   setActionDisabled($("backupBtn"), busy || !ready);
   const cancelBtn = $("cancelFlashBtn"); cancelBtn.disabled = status !== "flashing" || state.flash.op !== "flash"; cancelBtn.hidden = cancelBtn.disabled;
   $("connectBtn").disabled = status === "flashing" || status === "connecting";
-  const ms = $("modeSwitch"); if (ms) ms.disabled = status === "flashing";
+  const mb = $("mockBtn"); if (mb) mb.disabled = status === "flashing";
   document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing"; });
   updateTargetLine();
   updateActionHelpers();
@@ -1095,6 +1102,14 @@ function liveUpdate() {
   const el = state.trace.length > 1 ? (state.trace[state.trace.length - 1].t_ms - state.trace[0].t_ms) / 1000 : 0;
   $("liveT").textContent = fmt(el, 1) + " s";
 }
+function updateRateHelper(actualHz) {
+  const exp = Number($("m-expected-rate")?.value) || 0;
+  const re = $("rateExpected"); if (re) re.textContent = exp ? String(exp) : "—";
+  if (actualHz !== undefined) {
+    const rm = $("rateMeasured");
+    if (rm) rm.textContent = actualHz === "" || actualHz === null ? "—" : fmt(actualHz, 1);
+  }
+}
 function finishMeasure(test) {
   if (state.measureFinished) return;
   state.measureFinished = true;
@@ -1124,6 +1139,7 @@ function finishMeasure(test) {
   $("mRateCheck").textContent = m.expected_hz
     ? `expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%)${m.flagged ? " — ⚠ rate discrepancy >10%" : ""}`
     : "no expected rate set";
+  updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
   if (m.flagged) log(`⚠ Sampling rate discrepancy: expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${fmt(m.discrepancy_pct, 1)}%). Check firmware ODR/oversampling settings.`);
   setMeasureState("done — " + verdict);
   log(`${test} done: ${stop.measured} → ${verdict}.`);
@@ -1152,6 +1168,7 @@ async function startMeasure() {
   state.measuring = true;
   setMeasureState("measuring");
   $("metrics").hidden = true;
+  updateRateHelper("");
   drawChart();
   log(`Starting ${test} (${TEST_VERSIONS[test]}), ${durationS} s, tube ${tubeMm} mm, vent ${ventMm} mm.`);
   if (state.mode === "mock") {
@@ -1425,9 +1442,7 @@ async function selfTest() {
   box.hidden = false;
   window.addEventListener("error", (e) => out.push("FAIL window error: " + e.message));
   try {
-    const sw = $("modeSwitch");
-    const swOpts = [...sw.querySelectorAll(".switch-opt")];
-    ok("Real is the default mode", state.mode === "serial" && sw.getAttribute("aria-checked") === "true" && swOpts[0]?.dataset.mode === "serial");
+    ok("Real is the default mode (no Real/Mock slide)", state.mode === "serial" && !$("modeSwitch") && $("mockBtn").getAttribute("aria-pressed") === "false" && $("mockBtn").textContent.trim() === "Mock");
     $("s-host").value = ""; $("s-port").value = "";
     restoreSession({ "s-host": "mock", "s-port": "mock" });
     ok("saved mock host/port ignored in Real mode", $("s-host").value === "" && $("s-port").value === "", `host "${$("s-host").value}" port "${$("s-port").value}"`);
@@ -1539,13 +1554,34 @@ async function selfTest() {
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
     ok("Sensirion SDP alternative is not in build picker", !buildComponents.some((c) => /sensirion|sdp/i.test(c.name + " " + c.part)));
-    ok("nav labels are Firmware/Session/Monitor/Ledger/Debug", [...document.querySelectorAll(".rail em")].map((e) => e.textContent).join("/") === "Firmware/Session/Monitor/Ledger/Debug");
+    ok("panel titles are Firmware/Session/Monitor/Export/Debugging", ["flash", "session", "measure", "export", "logPanel"].map((id) => $(id).querySelector(".panel-title").textContent.trim()).join("/") === "Firmware/Session/Monitor/Export/Debugging");
     ok("connect precedes session and bin follows device", $("flash").compareDocumentPosition($("session")) & Node.DOCUMENT_POSITION_FOLLOWING && $("connectBtn").compareDocumentPosition($("dropzone")) & Node.DOCUMENT_POSITION_FOLLOWING);
     ok("cancel hidden until flashing", $("cancelFlashBtn").hidden);
     ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 5);
+    ok("Monitor notes moved into a (?) helper", !$("measure").querySelector("details.field-note") && /Re-zero/.test($("measureNotesHelp").dataset.help || ""));
+    ok("monitor fields use compact fixed labels", ["Duration (s)", "Tube (mm)", "Vent", "Sample-polling rate (Hz)"].every((t) => [...document.querySelectorAll("#measure .monitor-fields .field > span")].some((s) => s.textContent.trim() === t)) && getComputedStyle(document.querySelector("#measure .monitor-fields .field")).gridTemplateColumns.split(" ").length === 2);
+    updateRateHelper(50);
+    ok("rate helper shows expected and measured Hz", $("rateExpected").textContent === "80" && $("rateMeasured").textContent === "50.0", `expected ${$("rateExpected").textContent} Hz, measured ${$("rateMeasured").textContent} Hz`);
+    const modeBefore = state.mode;
+    $("mockBtn").click();
+    const mockToggled = state.mode !== modeBefore && $("mockBtn").getAttribute("aria-pressed") === (state.mode === "mock" ? "true" : "false");
+    $("mockBtn").click();
+    ok("separate Mock button toggles mode and back", mockToggled && state.mode === modeBefore && $("mockBtn").getAttribute("aria-pressed") === (state.mode === "mock" ? "true" : "false"), `mode ${state.mode}`);
+    ok("no no-.bin bubble on Firmware image", !$("binPill"));
+    ok("merged/app hint is one short line", $("flash").querySelector(".drop-hint").textContent.trim() === "Merged → 0x0 · app → 0x10000");
+    ok("copy overlays sit inside Export and Debugging panels", $("copyCsvBtn").closest("#export") === $("export") && $("copyLogBtn").closest("#logPanel") === $("logPanel") && getComputedStyle($("copyCsvBtn")).fontWeight === "600" && getComputedStyle($("copyCsvBtn")).fontSize === getComputedStyle($("export").querySelector(".panel-title")).fontSize);
+    ok("design tokens only, no Tailwind CDN", !document.querySelector('script[src*="tailwind"], link[href*="tailwind"]') && getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().length > 0);
+    const hwWrap = document.querySelector(".component-table-wrap");
+    const hwTable = document.querySelector(".component-table");
+    const expectNameCh = Math.max(...buildComponents.map((c) => c.name.length)) + 2;
+    const expectModelCh = Math.max(...buildComponents.map((c) => (c.part || c.component_id).length)) + 2;
+    ok("hardware table has no horizontal scrollbar", hwWrap.scrollWidth <= hwWrap.clientWidth + 1, `${hwWrap.scrollWidth}px content / ${hwWrap.clientWidth}px wrap`);
+    ok("hardware min column width follows longest item", Number(hwTable.style.getPropertyValue("--hw-name-ch")) === expectNameCh && Number(hwTable.style.getPropertyValue("--hw-model-ch")) === expectModelCh, `${hwTable.style.getPropertyValue("--hw-name-ch")} / ${hwTable.style.getPropertyValue("--hw-model-ch")}`);
+    const firstRowH = document.querySelector(".component-row")?.getBoundingClientRect().height || 0;
+    const searchH = $("componentFilter").getBoundingClientRect().height;
+    ok("search icon and field sized to table rows", $("componentFilter").placeholder === "Search name, model, role" && searchH > 0 && Math.abs(searchH - firstRowH) <= 4 && !!document.querySelector("#session .search-icon"), `field ${Math.round(searchH)}px, row ${Math.round(firstRowH)}px`);
     refreshExportState();
     ok("download dropdown disabled state matches download", actionDisabled($("exportMenuBtn")) === actionDisabled($("dlCsvBtn")));
-    ok("search placeholder names searchable fields", $("componentFilter").placeholder === "Search by Name, Model/SKU/ProductID, Function/Role, Manufacturer/Distributor");
     $("exportMenuBtn").click();
     ok("export split menu expands trace/JSON", !$("exportMenu").hidden && !!$("dlTraceBtn") && !!$("dlJsonBtn"));
     $("exportMenuBtn").click();
@@ -1576,9 +1612,10 @@ function init() {
   refreshExportState();
   log("Loaded. Mode: real device.");
 
-  $("modeSwitch").addEventListener("click", () => {
-    applyMode(state.mode === "serial" ? "mock" : "serial");
+  $("mockBtn").addEventListener("click", () => {
+    applyMode(state.mode === "mock" ? "serial" : "mock");
   });
+  $("m-expected-rate")?.addEventListener("input", () => updateRateHelper());
   ["s-date", "s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-build-custom", "s-note"].forEach((id) =>
     $(id).addEventListener("input", () => { computeSessionId(); refreshBuildPreview(); refreshExportState(); persistSession(); }));
   $("s-commit").addEventListener("input", () => { if (state.bin) setBin(new File([state.bin.data], state.bin.name)); });
