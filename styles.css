@@ -504,3 +504,20 @@ main{grid-template-columns:40px minmax(0,1fr)}
 .log-panel{resize:both}
 .monitor-fields label{grid-template-columns:118px auto}.monitor-fields label>span{white-space:nowrap}
 .selected-line{font-size:12px}
+
+/* Session column alignment + hardware table clipping fix */
+.subsection-title{font-size:12px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 2px;min-height:20px;display:flex;align-items:center;gap:6px}
+.session-fields,.hardware-stack,.session-notes{align-content:start}
+.session-notes label{grid-template-columns:118px minmax(0,1fr);align-items:center}
+.session-notes .field-note{margin:0;padding-left:125px;line-height:1.45}
+.session-notes .subsection-title{grid-column:1/-1}
+.component-table{table-layout:fixed;width:100%}
+.component-table col.col-check{width:34px}.component-table col.col-name{width:auto}.component-table col.col-model{width:118px}.component-table col.col-role{width:64px}
+.component-row td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:0}
+.component-name,.component-model,.component-role{min-width:0}
+@media(max-width:1150px){.component-table col.col-role{width:0}.component-role{display:none}.component-table col.col-model{width:108px}}
+@media(max-width:1050px){.session-notes .subsection-title{grid-column:1/-1}.session-notes .field-note{padding-left:125px}}
+@media(max-width:700px){.session-notes label{grid-template-columns:96px minmax(0,1fr)}.session-notes .field-note{padding-left:103px}.component-table col.col-model{width:100px}}
+.session-notes .field-note{padding-left:0;overflow-wrap:anywhere}
+@media(min-width:701px) and (max-width:1050px){.session-notes .field-note{padding-left:125px}}
+@media(max-width:1400px){.component-table col.col-role{width:0}.component-role{display:none}}

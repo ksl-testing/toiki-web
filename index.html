@@ -141,7 +141,7 @@
 <details class="panel" id="session" open>
   <summary><span class="panel-title help-label" data-help="Identity that travels with every row.">Session</span></summary>
   <div class="panel-body session-layout">
-    <div class="session-fields" aria-label="Session fields">
+    <div class="session-fields" aria-label="Session fields"><h3 class="subsection-title">Identity</h3>
       <label><span>Date</span><input id="s-date" type="date"></label>
       <label><span>Host</span><input id="s-host" placeholder="e.g. mac-studio" autocomplete="off"></label>
       <label><span>Port</span><input id="s-port" placeholder="/dev/cu.usbmodem…" autocomplete="off"></label>
@@ -150,12 +150,12 @@
       <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
     </div>
     <div class="hardware-stack">
-        <span class="field-label">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></span>
+        <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
         <label class="search-row"><span aria-hidden="true">⌕</span><span class="sr-only">Search</span><input id="componentFilter" type="search" placeholder="Search by Name, Model/SKU/ProductID, Function/Role, Manufacturer/Distributor" aria-label="Search build components" autocomplete="off"></label>
-        <div class="component-table-wrap"><table class="component-table" aria-label="Build components"><tbody id="buildComponents"></tbody></table></div>
+        <div class="component-table-wrap"><table class="component-table" aria-label="Build components"><colgroup><col class="col-check"><col class="col-name"><col class="col-model"><col class="col-role"></colgroup><tbody id="buildComponents"></tbody></table></div>
         <p class="selected-line">Selected: <span id="selectedComponents">none</span> <button id="clearComponentsBtn" class="btn btn-small btn-ghost" type="button" hidden>Clear all ×</button></p>
     </div>
-    <div class="session-notes">
+    <div class="session-notes"><h3 class="subsection-title">Notes &amp; record</h3>
         <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias (optional)</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
         <p class="field-note">Canonical stack id: <code id="buildIdText">—</code> · Alias: <code id="buildAliasText">—</code></p>
       <label><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
