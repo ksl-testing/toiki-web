@@ -312,3 +312,284 @@ above.
   `build-components.json` (source `custom-controller/BOM-2026-11-28.md`);
   the custom-controller repo itself was not modified or re-read in this
   pass.
+
+---
+
+## Round 3 — owned-parts correction, transport, verdict gates, export (this pass)
+
+Branch `ui/device-confirm-stack-alt`; code commits `fca50de` and `06ce448`
+(docs + screenshots follow in a third commit on the same branch). Preview URL
+unchanged: https://ui-device-confirm-stack-alt.toiki-web.pages.dev. Preview
+only — no merge, no PR, no production change. Rounds 1 and 2 above are kept
+intact.
+
+### A. BOM / picker — six owned testable parts (supersedes round 2's three)
+
+**Feedback:** Kai's owned testable list: Feather 5483, BMP585 6413, STEMMA QT
+encoder 5880, tilt LSM6DSOW 6573, 5-port hub 5625, battery 258. Knobs and
+cables are accessories, not stack components. Sensirion stays in
+`docs/alternatives.md` only.
+
+**Correction to round 2:** round 2 removed the tilt sensors as "phase-2, not
+owned". Kai now confirms the owned tilt part is the **LSM6DSOW (Adafruit
+6573)**, and that the **5-port hub (Adafruit 5625)** and **battery (Adafruit
+258)** are owned too. The two never-bought phase-2 IMUs (Adafruit 4503,
+4692) and Sensirion SDP3x stay out of the picker and in the deferred table in
+`docs/alternatives.md`, which now notes that 6573 is the owned tilt part.
+
+**Decision / change:** `build-components.json` and the JS fallback hold six
+parts. Product names were checked against the Adafruit product pages for the
+given IDs; the custom-controller BOM file could not be re-read from this
+repo (404 / not public), so BOM ids A4–A6 are assigned in list order and the
+name/role mapping is documented here rather than claimed as read from the
+BOM:
+
+| BOM id | Name in picker | Model | Role | Notes |
+|---|---|---|---|---|
+| A1 | ESP32-S3 TFT Feather | Adafruit 5483 | mcu | `flash_mb: 4` (backup label) |
+| A2 | BMP585 | Adafruit 6413 | sensor | pressure sensor |
+| A3 | STEMMA QT encoder | Adafruit 5880 | encoder | |
+| A4 | LSM6DSOW tilt IMU | Adafruit 6573 | imu | owned tilt IMU |
+| A5 | 5-port hub | Adafruit 5625 | hub | Qwiic / STEMMA QT 5-port hub |
+| A6 | LiPo battery 1200mAh | Adafruit 258 | power | 3.7 V 1200 mAh LiPo |
+
+Names are kept ≤ 20 characters so the component table fits the Hardware
+build column at 900 px with full names and no horizontal scroll. Knobs and
+cables are not rows (there is also no row for them in the table).
+
+**Rejected alternatives:** putting accessories in the picker with a separate
+"accessory" role: they are not stack components. Showing the full marketing
+names ("Adafruit Qwiic / Stemma QT 5 Port Hub"): longest-name min-width no
+longer fits the column at 900 px; model column already carries "Adafruit
+5625".
+
+**Evidence (900×900):** wrap 342/342 px, wrap height 158/158 px (all six rows
+visible; max-height raised 148 → 170 px), name cells 183/183 px each, name
+ch 22 / model ch 15. At 390 px: wrap 347/347, names 185/185 px each. Selftest
+asserts ids `A1..A6`, model string `Adafruit 5483|6413|5880|6573|5625|258`,
+no `4503/4692/SDP3/Sensirion`, no `knob/cable` row.
+
+### B. Transport and Endpoint in Session + export
+
+**Feedback:** add a Transport select with exactly USB serial, BLE MIDI,
+Wi-Fi LAN RTP, Mock; Endpoint shown/enabled when relevant; include both in
+the session CSV; keep them consistent across session ID, export and mock
+flow; update CSV schema docs.
+
+**Decision / change:** Identity card now has `Transport` (`#s-transport`,
+exactly the four options in that order) and `Endpoint` (`#s-endpoint`).
+Endpoint is always visible; placeholder and help change per transport
+(USB serial: port string, falls back to the Port field; BLE MIDI: device
+name/address; Wi-Fi LAN RTP: `host:port`; Mock: locked to `mock`, read-only).
+Choosing Mock in the select switches the page to Mock mode; choosing any
+other transport while in Mock mode switches back to Real mode. `applyMode`
+forces Transport `Mock` + Endpoint `mock` in Mock mode and restores USB
+serial on leaving; saved Mock transport/endpoint are ignored in Real mode on
+reload, like saved mock host/port. Session record line shows session id,
+`.csv`, `.json`, transport and endpoint; mock files keep the `-mock` suffix.
+
+CSV schema **v3, 24 columns** (was v2, 21):
+`schema,session_date,run_id,host,transport,endpoint,commit,pio,platform,unreported,stop,test_id,…,components`.
+`validateCsv` checks transport against the four allowed values and requires
+endpoint, host, commit, pio, platform and non-code components. JSON session
+adds `transport`, `endpoint`, `unreported_fields`, `csv_file`, `json_file`
+and `session.files`. README, export help text and `docs/decisions.md` are
+updated. BLE MIDI and Wi-Fi LAN RTP are **recorded identity fields only** —
+there is no BLE or RTP send/receive code in this page.
+
+**Rejected alternatives:** encoding transport into the session id/filename:
+would break the established `date_time_suffix[-mock]` naming and the
+legacy/CFG mapping for no gain; the transport is a CSV/JSON column and is
+shown in the Session record. Blocking export on an empty endpoint: recorded
+as `unreported` instead (see C).
+
+**Evidence:** selftest: options string `USB serial|BLE MIDI|Wi-Fi LAN
+RTP|Mock`; switching to BLE MIDI leaves mock mode, clears `-mock` from file
+names, enables endpoint; Wi-Fi placeholder `host:port`; back to Mock gives
+read-only `mock`, `-mock.csv` / `-mock.json`. Mock flow CSV row meta: host
+`mock`, transport `Mock`, endpoint `mock`; JSON `transport: Mock`, `endpoint:
+mock`, `csv_file`/`json_file` `2026-12-25_0101_347a-mock.{csv,json}`.
+
+### C. Verdict gates and unreported identity
+
+**Feedback:** never PASS when measured sample rate differs from expected by
+> 10% or the actual run is shorter than the selected protocol duration; show
+FAIL/INVALID with the reason in UI and export. Empty Commit, PlatformIO
+core/toolchain or firmware version must block Ready or carry an explicit
+"unreported" flag. Add selftest cases.
+
+**Decision / change (gates):** new `judgeMeasurement()` returns `{ verdict,
+reasons }`; `verdictFor()` wraps it. A run FAILs when:
+- expected rate is set and |measured − expected| / expected > 10% →`rate:
+  measured X Hz vs expected Y Hz (±Z%, over the 10% limit)`;
+- covered run duration < selected protocol duration → `duration: measured X
+  s, shorter than the selected Y s`. Covered duration = last timestamp − first
+  timestamp + one sample interval, so a full 60 s mock run (3000 rows at
+  50 Hz) is 60.0 s, while 59 s (2950 rows) and 50 s (83% of 60 s) both FAIL.
+  The old 80% duration shortcut is removed.
+- trace has no usable samples, or the M-02/M-03 limits fail (now also with
+  reasons).
+
+Reasons are shown under Monitor as a `Verdict reason` row (`#mVerdictReason`,
+hidden on PASS), in the log line, in the CSV as `stop.verdict_reason`, and
+in the JSON as `verdict_reason` per stop. Verdict value is `fail` (Kai's
+choice was FAIL or INVALID; FAIL with a reason is used everywhere for
+simplicity). The mock trace runs at 50 Hz, so a passing mock run sets Data
+Rate to 50; expected 80 shows the rate gate failing. README and
+`docs/decisions.md` document this.
+
+**Decision / change (unreported):** chose the **explicit unreported flag**
+over blocking the Ready state. Blocking would block export forever because
+`fw_version` stays `unreported` until the firmware answers `hello` (FW-08).
+Empty commit, pio, platform, fw_version, host or endpoint are written as
+`unreported` (commit is no longer `nocommit`), listed in the CSV
+`unreported` column and JSON `unreported` / `unreported_fields`, shown as an
+orange `Unreported: …` line in Session, and named in the export Ready hint
+(`Ready: every export file carries the session identity. Unreported fields
+marked: …`). Export stays allowed and the flag travels with the session.
+
+**Rejected alternatives:** blocking export until all identity fields are
+filled (permanently blocked on firmware version); silently keeping empty
+strings/`nocommit` (the reported problem); INVALID as a separate verdict
+value (extra state with no consumer; FAIL + reason is enough); keeping 80%
+tolerance (Kai asked for shorter than the selected duration).
+
+**Evidence:** deployed selftest 80 PASS / 0 FAIL including: rate 50 vs 50
+passes; 50 vs 80 FAILs with rate reason; 50 vs 45 FAILs (+11.1%); 50 s of
+selected 60 s FAILs; 59 s of 60 FAILs; gate FAIL reason appears in CSV
+`stop.verdict_reason`; commit/pio/platform empty → `unreported` flag with
+visible note; filled + fw unreported → flag is exactly `fw_version`. Live
+mock flow: M-02 stopped at 1.6 s with expected 50 → FAIL, reason `duration:
+measured 1.6 s, shorter than the selected 60 s`; M-03 (10 s) expected 50 →
+PASS (`expected 50.0 Hz, actual 50.0 Hz (+0.0%)`); M-02 stopped at 1.5 s
+with expected 80 → FAIL, reason `rate: measured 50.0 Hz vs expected 80.0 Hz
+(-37.5%, over the 10% limit); duration: measured 1.5 s, shorter than the
+selected 60 s`. CSV/JSON carried all three stops with the same verdicts and
+reasons.
+
+### D. Export and copy details
+
+**Feedback:** components as names + models (never `A1;A2` alone); log the
+JSON filename in the session/export record; copy button labels name the
+payload; keep copy overlays inside the output block and matching Export /
+Debugging header typography.
+
+**Decision / change:** `components` in CSV, JSON and the Export preview now
+reads `ESP32-S3 TFT Feather (Adafruit 5483); BMP585 (Adafruit 6413)`
+(sorted by model number, joined with `; `); internal ids are still used for
+the canonical stack id and legacy CFG loading. `sessionJsonName()` is the
+CSV name with `.json`; the JSON payload has `json_file`, `csv_file`,
+`session.files`, the Session record shows `File: …csv · JSON: …json`, and
+the log line is `Exported <name>.json (JSON session record).`. Copy buttons
+are labelled **Copy CSV** (Export) and **Copy log** (Debugging); this UI has
+no JSON copy button (JSON is a download menu item) — add `Copy JSON` as a
+follow-up only if wanted. Overlays remain absolute at top-right inside
+`.output-wrap` (export preview / log), hidden until hover or `:focus-within`
+(visible on `hover: none`), never in `<summary>`; Export and Debugging
+header typography is identical. Export preview right padding was reduced
+from 86 px reserved to normal padding: with the wider `Copy CSV` label and
+longer human-readable component names, reserving space made the preview 5
+lines (82 px); without it the preview is 3 lines (65 px) at 900 px with two
+parts selected. The overlay now covers only the right end of the first line
+while hovered/focused, the same rule as the log.
+
+**Rejected alternatives:** keeping the 86 px reserve (cost 17 px height at
+900 px and more at narrow widths); annotating ids next to names (noise; the
+stack id line already shows the canonical HW id).
+
+**Evidence (900 px, two parts selected):** Export panel 320 px, preview
+65 px, actions one row (tops 847/851), no overflow; labels `Copy CSV` /
+`Copy log`, aria labels `Copy session CSV` / `Copy log`; both inside their
+`.output-wrap`, no `summary` ancestor; hover export → tools opacity 1
+(log 0), hover log → log tools 1 (export 0), away → 0; header computed styles
+identical (`-apple-system…|14px|600|normal`). CSV download captured in the
+mock flow: 24 columns, 60 rows, components human-readable, `stop.verdict`
+rows `fail/pass/fail` and `stop.verdict_reason` rows carried the same reasons.
+
+### E. UI remaining items — verified against the branch
+
+| Item | State / check | Evidence |
+|---|---|---|
+| Monitor alignment, Data Rate label, min-content + padding | Done (round 2); re-verified | 900: 2 rows (Test; Duration/Tube/Vent/Data Rate), no label overlap/truncation; 390: 5 rows, same checks pass; selftest covers min-content grid + one Test select |
+| `(?)` helper for Notes | Added for Operator note | `.operator-note .help[data-help]` present (hover/focus/click help pattern); Monitor notes keep `#measureNotesHelp` |
+| Hardware table: min width, hidden scrollbar, no truncation | Done; 6 parts fit | 900 wrap 342/342, 390 wrap 347/347, all six names full (183/183 at 900, 185/185 at 390), height 158 = 6 rows, `overflow-x: auto`, `scrollbar-width: none` |
+| Search box sizing | Done | 900: box 327 px wide, right 866 ≤ row right 865 within column, height 26 px = row 26 px; 390: 332 px wide, height 26 px = row 26 px, inside column |
+| Connected devices + Firmware image as columns / stacked | Done | 900: grid 422.5 + 422.5 px, both board heads same y; 390: one column 347 px; Flash/Backup pair stays inside Select Firmware Image (selftest) |
+| Connect + Mock embedded, no Mode row | Done | selftest: both in same `.board-block` as `#devEmpty`, no `.mode-row`; Mock pill visible |
+| Identity → Record → Hardware build | Done | DOM order `session-fields/session-record/hardware-stack` at 900 and 390; selftest asserts; first two cards stay first |
+| Topbar pinned + mobile chevrons + appearance auto-collapse | Kept; re-verified | sticky topbar (`top 0` at scrollY 400), height 40 at 900 / 77 with nav at 390; 390: Firmware → next → Session (label `Session`, `scrollY 369`, session top 96 under 77 px bar) → prev → Firmware (`scrollY 0`); appearance opens, closes on pick, ends hidden with theme restored |
+
+**Pushback / notes with evidence:**
+- At 900×900 the **idle** page is now 947 px tall (was 900 in round 2). The
+  extra rows are the Transport/Endpoint fields and the Unreported note; it
+  still has no horizontal overflow (`scrollWidth 885 = clientWidth 885`).
+  The sticky topbar and multi-item layout were not reverted: they still
+  measure fine, and the growth is content, not layout waste.
+- Export stays ~320 px at 900 (round-1 pushback unchanged): panel 320 px,
+  bottom grid 543.36 / 319.64 px, actions one row. Preview is 65 px (3 lines)
+  with two parts selected because component names are longer; still no wrap
+  of actions.
+- Mobile idle height grew 1808 → 2054 px (Transport/Endpoint + Unreported
+  note + taller picker); chevrons keep navigation one tap; no horizontal
+  overflow at 390 (`375/375` idle, confirm, flashed).
+- Sidebar remains absent (round-2 evidence still holds for the five cards).
+
+### F. Unchanged (re-verified)
+
+- In-page confirm only: mock flash confirm text appears in `#confirmPanel`,
+  Confirm click completes flash; 0 native dialogs fired during the flow.
+- Shared device stays one row: flash/backup release only the loader; measure
+  uses the shared row; × is the only full release.
+- Canonical stack id: A1 only → `HW-5483`; A1+A2 → `HW-5483+6413` (selftest
+  legacy CFG-001 still loads `A1;A2` + alias and canonical `HW-5483+6413`).
+- Selftest PASS, mock flow, plain design tokens (no Tailwind CDN, no React,
+  no shadcn); existing Pages workflow only.
+
+### G. Validation snapshot — round 3
+
+- `node --check app.js`: exit 0.
+- Selftest on deployed preview (cache disabled): **SELFTEST PASS, 80 PASS /
+  0 FAIL** at 900 px (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`).
+  The local-tree selftest browser run was blocked after the local preview
+  sign-in was lost mid-pass; the deployed files were confirmed byte-identical
+  to the local tree by sha256 for `app.js`, `index.html`, `styles.css` and
+  `build-components.json`, and the deployed preview is built from the pushed
+  branch commit.
+- Mock end-to-end at 900×900 on the deployed preview: Mock/transport Mock →
+  Connect (ESP32-S3 mock, MAC 24:6F:28:AA:BB:CC) → merged `.bin` (131,072
+  bytes) → Flash → in-page confirm → "Flash complete — boot banner seen…" →
+  M-02 stopped early (FAIL, duration reason) → M-03 10 s at expected 50
+  (PASS) → M-02 expected 80 (FAIL, rate + duration reasons) → CSV download
+  (24 columns, 60 rows, human-readable components, `Mock`/`mock`, unreported
+  `commit;fw_version`, verdict + reason rows) → JSON download (`schema 3`,
+  `csv_file`/`json_file`, same identity and verdict reasons).
+- Overflow: 900 idle 885/885 (height 947), post-flow 885/885 (height 1161
+  without measurements; 1278 with metrics from the earlier run); 390 idle
+  375/375 (height 2054), confirm 375/375 (height 2670), flashed 375/375
+  (height 2521).
+- Screenshots refreshed in `docs/ui-review-alt/` from the deployed build:
+  `desktop-900-{idle,connected,confirm,flashed,selftest}.png`,
+  `mobile-390-{idle,confirm,flashed}.png` (mobile full-page shots taken at
+  scrollY 0 so the sticky topbar appears once).
+
+### H. Unverified / open — round 3
+
+- Touch (`hover: none`) copy/clear overlay visibility: CSS rule present, but
+  the cloud browser could not emulate `hover: none`; confirm on a real touch
+  device. Keyboard focus reveals the overlays via `:focus-within`.
+- Real hardware flash/backup and real CDC measurement were not exercised
+  (board disconnected); all flow checks are mock.
+- BLE MIDI and Wi-Fi LAN RTP: no transport code exists; only identity +
+  export fields were tested. Endpoint formats (device name, `host:port`) are
+  placeholders until the firmware-side protocol is decided.
+- BOM ownership/names: `custom-controller/BOM-2026-11-28.md` could not be
+  fetched from GitHub in this pass (404 / not public). Product names and
+  functions for Adafruit 5483/6413/5880/6573/5625/258 were checked on the
+  Adafruit product pages; BOM ids A4–A6 are assigned in list order and
+  should be corrected if the real BOM uses different ids.
+- Duration gate on real hardware: covered duration = timestamp span + one
+  median sample interval; a real 60 s run with clock jitter below one sample
+  interval passes, anything shorter fails. Not exercised on hardware.
+- README's older "mode toggle" wording was left as-is where it still
+  describes the Mock button; no other docs were changed beyond the CSV /
+  BOM / gate notes listed above.
