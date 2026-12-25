@@ -1,0 +1,65 @@
+# Decision notes (living, revisitable)
+
+These record why the UI works the way it does. They are not hard rules;
+revisit when the project shape changes.
+
+## Shared connected device (2026-12-24)
+
+One connected device row serves both Flash and Measure. Selecting the same
+device in another card does not move ownership between cards — that model
+adds port-release complexity for no benefit at this scale. Flash/backup
+release only the loader transport when done, keeping the device row and its
+port so Measure can reuse it without a new port pick; the explicit ×
+disconnect is the only full release. Reconnect + identify is required
+before the next flash/backup because the esptool loader session is gone.
+
+## In-page confirmation, not window.confirm (2026-12-24)
+
+Native `window.confirm` can be auto-dismissed by Chrome's "prevent
+additional dialogs" suppression and by browser automation, silently
+cancelling a flash with no visible dialog. Flash and Backup therefore use
+an in-page confirmation panel naming file, size, offset and target, which
+behaves identically for the user and for automated mock testing.
+
+## Canonical stack id + alias (2026-12-24)
+
+The hardware build identity is derived, never typed: selected components
+sorted by model number/name, joined with `+`, prefixed `HW-`
+(e.g. `HW-5483+6413`). It is splittable for debugging/report pulls. The
+free-text alias is a friendly label only and never overwrites the
+canonical id in exports. Legacy CFG-001/002/003 load as alias + A1/A2.
+
+## Sampling rate discrepancy flag (2026-12-24)
+
+Measure records expected vs actual sample rate and flags >10% discrepancy
+in the metrics, log and session CSV (`trace.expected_rate_hz`,
+`trace.rate_discrepancy_pct`). Expected defaults to 80 Hz (valid max for
+BMP585 16X oversampling); a 100 Hz expectation against an 80 Hz stream is
+exactly the kind of mismatch this surfaces instead of hiding.
+
+## Future roadmap — low priority, unvetted/unscoped
+
+- **Unique component IDs / external catalogues:** today `component_id` is
+  the BOM id and `build-components.json` is the only source (Adafruit BOM).
+  If the tool becomes public or stacks come from other repos, stable
+  unique IDs plus a custom JSON/XML catalogue template (own repo or file)
+  would let anyone load their own stack. Worth checking how Wokwi,
+  Adafruit IO and Arduino Cloud catalogue parts before designing this.
+  Not vetted, not scoped; do not build until a second catalogue exists.
+- **Catalogue picker extras:** drag-select, shift/ctrl multi-select and
+  long-press selection were considered; click-row toggle + fuzzy filter +
+  clear-all covers the current catalogue size. Revisit if the table grows
+  past a screenful of real parts.
+
+## GitHub Projects / Issues / boards — not now (2026-12-24)
+
+Recommendation: against adopting GitHub Projects/Issues/kanban for this
+two-repo project at current scale. The repos are mainly cloud-sync for a
+nomadic multi-harness workflow; `TASKS.json`, living docs and commit
+history already carry state that agents can read without another surface
+to keep in sync. Projects boards add maintenance and context-switching
+with little value for a single user + agents, and board state is harder
+for harnesses to query than files in the repo. Revisit if collaborators
+join, if issue volume from external users appears, or if TASKS.json
+stops being readable at a glance. This is a deferral, not a rejection of
+kanban in principle.

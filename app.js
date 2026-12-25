@@ -147,51 +147,82 @@ function runId() {
 function componentCheckboxes() {
   return [...document.querySelectorAll('input[name="hw-component"]')];
 }
-function selectedComponentIds() {
-  const checked = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
-  return buildComponents.map((c) => c.component_id).filter((id) => checked.has(id));
+function componentModel(c) { const m = String(c.part || "").match(/\d[\w-]*/); return m ? m[0] : (c.part || c.component_id); }
+function sortedComponents(list) {
+  return [...list].sort((a, b) => componentModel(a).localeCompare(componentModel(b), undefined, { numeric: true }) || a.name.localeCompare(b.name) || a.component_id.localeCompare(b.component_id));
 }
+function selectedComponents() {
+  const checked = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
+  return sortedComponents(buildComponents.filter((c) => checked.has(c.component_id)));
+}
+function selectedComponentIds() { return selectedComponents().map((c) => c.component_id); }
 function componentsValue() { return selectedComponentIds().join(";"); }
-function hardwareBuildId() {
-  const custom = $("s-build-custom")?.value.trim() || "";
-  if (custom) return custom;
-  const ids = selectedComponentIds();
-  return ids.length ? "HW-" + ids.join("-") : "";
+function canonicalStackId() {
+  const parts = selectedComponents().map(componentModel);
+  return parts.length ? "HW-" + parts.join("+") : "";
+}
+function buildAlias() { return $("s-build-custom")?.value.trim() || ""; }
+function hardwareBuildId() { return canonicalStackId(); }
+function fuzzyMatch(query, text) {
+  const q = String(query || "").toLowerCase().replace(/\s+/g, "");
+  if (!q) return true;
+  const t = String(text || "").toLowerCase();
+  if (t.includes(q)) return true;
+  let i = 0; for (const ch of t) { if (ch === q[i]) i++; if (i === q.length) return true; }
+  return false;
 }
 function setSelectedComponents(ids) {
   const want = new Set(ids || []);
-  componentCheckboxes().forEach((cb) => { cb.checked = want.has(cb.value); });
+  componentCheckboxes().forEach((cb) => { cb.checked = want.has(cb.value); cb.closest(".component-row")?.classList.toggle("selected", cb.checked); });
 }
 function renderBuildPicker() {
   const box = $("buildComponents");
   if (!box) return;
+  const prev = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
   box.textContent = "";
-  for (const c of buildComponents) {
-    const label = document.createElement("label");
-    label.className = "component-opt";
+  for (const c of sortedComponents(buildComponents)) {
+    const tr = document.createElement("tr");
+    tr.className = "component-row";
+    tr.dataset.search = `${c.component_id} ${c.name} ${c.part} ${c.role} ${c.phase}`.toLowerCase();
+    const tdCheck = document.createElement("td");
     const cb = document.createElement("input");
-    cb.type = "checkbox"; cb.name = "hw-component"; cb.value = c.component_id;
-    cb.addEventListener("change", () => { refreshBuildPreview(); refreshExportState(); persistSession(); });
-    const text = document.createElement("span");
-    const id = document.createElement("code");
-    id.textContent = c.component_id;
-    text.append(id, " " + c.name + (c.part ? " · " + c.part : "") + " · " + c.role + (c.phase ? " (" + c.phase + ")" : ""));
-    label.append(cb, text);
-    box.appendChild(label);
+    cb.type = "checkbox"; cb.name = "hw-component"; cb.value = c.component_id; cb.checked = prev.has(c.component_id);
+    cb.setAttribute("aria-label", "Select " + c.name);
+    tdCheck.appendChild(cb);
+    const tdName = document.createElement("td"); tdName.className = "component-name";
+    tdName.textContent = c.name + (c.phase ? " (" + c.phase + ")" : "");
+    const tdModel = document.createElement("td"); tdModel.className = "component-model";
+    tdModel.textContent = c.part || c.component_id;
+    const tdRole = document.createElement("td"); tdRole.className = "component-role"; tdRole.textContent = c.role;
+    const sync = () => { tr.classList.toggle("selected", cb.checked); tr.setAttribute("aria-selected", cb.checked ? "true" : "false"); };
+    cb.addEventListener("change", () => { sync(); refreshBuildPreview(); refreshExportState(); persistSession(); });
+    tr.addEventListener("click", (e) => { if (e.target !== cb) { cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); } });
+    sync();
+    tr.append(tdCheck, tdName, tdModel, tdRole);
+    box.appendChild(tr);
   }
+  filterComponents();
+}
+function filterComponents() {
+  const q = $("componentFilter")?.value || "";
+  document.querySelectorAll(".component-row").forEach((tr) => { tr.hidden = !fuzzyMatch(q, tr.dataset.search); });
 }
 function refreshBuildPreview() {
   const build = hardwareBuildId();
-  const ids = selectedComponentIds();
-  const idEl = $("buildIdText");
-  if (idEl) idEl.textContent = build || "—";
+  const alias = buildAlias();
+  const sel = selectedComponents();
+  const idEl = $("buildIdText"); if (idEl) idEl.textContent = build || "—";
+  const aliasEl = $("buildAliasText"); if (aliasEl) aliasEl.textContent = alias || "—";
+  const selEl = $("selectedComponents");
+  if (selEl) selEl.textContent = sel.length ? sel.map((c) => `${c.name} (${c.part || c.component_id})`).join(" + ") : "none";
+  const clear = $("clearComponentsBtn"); if (clear) clear.hidden = !sel.length;
   const preview = $("exportBuildPreview");
   if (!preview) return;
   preview.textContent = "";
   const line = document.createElement("div");
-  line.textContent = "Hardware build id: " + (build || "—");
+  line.textContent = "Canonical stack id: " + (build || "—") + (alias ? " · alias: " + alias : "");
   const line2 = document.createElement("div");
-  line2.textContent = "Components: " + (ids.length ? ids.join(";") : "none selected");
+  line2.textContent = "Components: " + (sel.length ? sel.map((c) => c.component_id).join(";") : "none selected");
   preview.append(line, line2);
 }
 function restoreSession(saved) {
@@ -403,7 +434,7 @@ function refreshFlashControls() {
   const status = state.flash.status || "idle";
   const busy = status !== "idle";
   const dev = activeDevice();
-  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified);
+  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified && dev.loader);
   setActionDisabled($("flashBtn"), busy || !state.bin || state.bin.valid === false || !ready);
   setActionDisabled($("backupBtn"), busy || !ready);
   $("cancelFlashBtn").disabled = status !== "flashing" || state.flash.op !== "flash";
@@ -430,7 +461,7 @@ function updateTargetLine() {
 function updateActionHelpers() {
   const status = state.flash.status || "idle";
   const dev = activeDevice();
-  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified);
+  const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified && dev.loader);
   const busyText = "Busy — wait for the current operation to finish or cancel it.";
   const connectNeed = state.mode === "mock" ? "Press Connect mock device first." : "Connect + identify the Feather in download mode first.";
   updateConnectControl();
@@ -525,6 +556,7 @@ function syncActiveDevice() {
   state.device = deviceSnapshot(d);
   renderDevices();
   refreshFlashControls();
+  const md = $("measureDevice"); if (md) md.textContent = sharedDeviceText();
 }
 function setActiveDevice(id) {
   state.activeDeviceId = state.devices.some((d) => d.id === id) ? id : null;
@@ -558,6 +590,20 @@ async function disconnectDevice(id, { logIt = true } = {}) {
   syncActiveDevice();
   if (logIt) log(d.kind === "mock" ? `Disconnected ${d.chip}.` : `Disconnected ${d.chip} — port released.`);
 }
+async function releaseTransportKeepDevice(d) {
+  // Shared-device model: one connected row serves Flash + Measure.
+  // Releasing the loader transport frees the port for Measure (or a fresh
+  // identify) without discarding the device; explicit × disconnects fully.
+  if (!d) return;
+  await closePort(d.port, d.transport);
+  d.transport = null; d.loader = null; d.needsIdentify = d.kind === "real";
+  syncActiveDevice();
+}
+function sharedDeviceText() {
+  const d = activeDevice();
+  if (!d) return "Shared device: none connected — Start will ask for a port and keep it as the shared device.";
+  return `Shared device: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""} · ${d.kind === "mock" ? "MOCK" : (d.portLabel || "USB serial")}${d.needsIdentify ? " · reconnect + identify before flash/backup" : ""}. Use × in Connected devices to disconnect and release the port.`;
+}
 async function cleanupSerial() {
   for (const d of [...state.devices]) await disconnectDevice(d.id, { logIt: false });
 }
@@ -578,8 +624,11 @@ async function connectAndIdentify() {
   let port = null, transport = null;
   try {
     state.pendingDevice = {};
-    port = await navigator.serial.requestPort();
-    const duplicate = state.devices.find((d) => d.port === port);
+    const shared = activeDevice();
+    port = (shared && shared.kind === "real" && shared.port && shared.needsIdentify)
+      ? shared.port
+      : await navigator.serial.requestPort();
+    const duplicate = state.devices.find((d) => d.port === port && d.loader);
     if (duplicate) { setActiveDevice(duplicate.id); log("That port is already in the connected devices list — made its row active."); return true; }
     transport = new Transport(port, false);
     // loader.main() opens the port itself (openAndSync -> transport.connect -> port.open).
@@ -600,8 +649,10 @@ async function connectAndIdentify() {
     try { const info = port.getInfo?.() || {};
       if (info.usbVendorId) portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`;
     } catch (_) {}
-    const dev = { id: uuid(), kind: "real", chip, mac: state.pendingDevice?.mac || "—", features: state.pendingDevice?.features || "—", fwVersion: "unreported", verify: "No flash yet", portLabel, port, transport, loader, identified: true };
-    state.devices.push(dev);
+    const existing = state.devices.find((d) => d.port === port);
+    const dev = existing || { id: uuid(), kind: "real", verify: "No flash yet" };
+    Object.assign(dev, { chip, mac: state.pendingDevice?.mac || dev.mac || "—", features: state.pendingDevice?.features || dev.features || "—", fwVersion: dev.fwVersion || "unreported", portLabel, port, transport, loader, identified: true, needsIdentify: false });
+    if (!existing) state.devices.push(dev);
     if (!$("s-port").value) { $("s-port").value = portLabel; $("s-port").dispatchEvent(new Event("input")); }
     setActiveDevice(dev.id);
     log(`Device identified: ${chip}, MAC ${dev.mac}. If that is not the board you connected, press × to release the port.`);
@@ -626,6 +677,26 @@ function parseLoaderLine(line) {
   if (f) state.pendingDevice.features = f[1].trim();
 }
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+// In-page confirmation: native window.confirm can be auto-dismissed by
+// browser dialog suppression / automation, silently cancelling a flash.
+let confirmResolve = null;
+function confirmInPage(title, lines, confirmLabel = "Confirm") {
+  return new Promise((resolve) => {
+    if (confirmResolve) confirmResolve(false);
+    confirmResolve = resolve;
+    $("confirmTitle").textContent = title;
+    const body = $("confirmBody"); body.textContent = "";
+    for (const line of lines) { const div = document.createElement("div"); div.textContent = line; body.appendChild(div); }
+    $("confirmYesBtn").textContent = confirmLabel;
+    $("confirmPanel").hidden = false;
+    $("confirmYesBtn").focus();
+  });
+}
+function settleConfirm(value) {
+  $("confirmPanel").hidden = true;
+  const r = confirmResolve; confirmResolve = null;
+  if (r) r(value);
+}
 
 async function flashBin() {
   if (!state.bin || state.bin.valid === false) { log("ERROR: no valid bin loaded."); return; }
@@ -642,7 +713,7 @@ async function flashBin() {
   if (state.bin.needsConfirm) confirmLines.push(`Layout needs confirmation: ${state.bin.layout}.`);
   confirmLines.push(`Flash ${state.bin.name} (${state.bin.size.toLocaleString()} bytes) at 0x${offset.toString(16)} to ${target}?`);
   confirmLines.push("This overwrites the flash at that offset. Back up first if you have not.");
-  if (!window.confirm(confirmLines.join("\n\n"))) { log("Flash cancelled at confirmation."); setFlashStatus("Flash cancelled.", "info"); return; }
+  if (!(await confirmInPage("Flash firmware?", confirmLines, "Flash"))) { log("Flash cancelled at confirmation."); setFlashStatus("Flash cancelled.", "info"); return; }
   state.flash.cancel = false;
   state.flash.op = "flash";
   setFlashState("flashing");
@@ -657,7 +728,7 @@ async function flashBin() {
     setFlashState("idle");
     setFlashStatus("Flash written and verified. Checking for the boot banner…", "ok");
     const bannerSeen = await verifyAfterFlash(targetId);
-    if (targetId) await disconnectDevice(targetId);
+    if (targetId) await releaseTransportKeepDevice(state.devices.find((d) => d.id === targetId));
     setFlashStatus(bannerSeen
       ? "Flash complete — boot banner seen. Reconnect + identify before the next flash or backup."
       : "Flash complete — bytes written and MD5-checked. No boot banner in 5 s (advisory: the port often re-enumerates after reset).", bannerSeen ? "ok" : "warn");
@@ -665,7 +736,7 @@ async function flashBin() {
     const cancelled = /cancel/i.test(e?.message || "");
     setFlashState("idle");
     log((cancelled ? "Flash cancelled: " : "ERROR flashing: ") + (e?.message || e));
-    if (targetId) await disconnectDevice(targetId, { logIt: false });
+    if (targetId) await releaseTransportKeepDevice(state.devices.find((d) => d.id === targetId));
     setFlashStatus(cancelled
       ? "Flash cancelled. Port released; device left in download mode."
       : `Flash failed: ${e?.message || e}. Port released; device left in download mode.`, cancelled ? "warn" : "bad");
@@ -776,6 +847,7 @@ function parsePartitionTable(bytes) {
 }
 async function backupFlash() {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+  if (!(await confirmInPage("Back up full flash?", ["Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug."], "Back up"))) { log("Backup cancelled."); setFlashStatus("Backup cancelled.", "info"); return; }
   if (state.mode === "mock") {
     const fake = new Uint8Array(4096).fill(0xe9);
     downloadBytes(`feather-full-flash-backup-${stamp}-mock.bin`, fake);
@@ -787,7 +859,6 @@ async function backupFlash() {
   if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: connect + identify a real device first (chip must populate), then backup."); setFlashStatus("Backup needs a connected + identified device.", "bad"); return; }
   const loader = dev.loader;
   try {
-    if (!window.confirm("Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug.")) { log("Backup cancelled."); setFlashStatus("Backup cancelled.", "info"); setFlashState("idle"); return; }
     state.flash.op = "backup";
     setFlashState("flashing");
     setFlashStatus("Backing up full 4 MB flash — do not unplug.", "info");
@@ -809,12 +880,12 @@ async function backupFlash() {
     log(`Backup done: ${dump.length} bytes, SHA-256 ${hash}. Metadata JSON downloaded; commit metadata only, never the binary.`);
     setFlashStatus("Backup complete: .bin and metadata JSON downloaded.", "ok");
     await loader.after("hard_reset").catch(() => {});
-    await disconnectDevice(dev.id);
+    await releaseTransportKeepDevice(dev);
     log("Hard-reset into app. Reconnect before flashing (fresh connection).");
   } catch (e) {
     log("ERROR backup: " + (e?.message || e));
     setFlashStatus(`Backup failed: ${e?.message || e}. Port released.`, "bad");
-    await disconnectDevice(dev.id, { logIt: false });
+    await releaseTransportKeepDevice(dev);
     log("Port released. Reconnect + identify before retrying the backup.");
   } finally { state.flash.op = ""; setFlashState("idle"); }
 }
@@ -923,7 +994,13 @@ class SerialTraceParser {
       tube_mm: this.tubeMm, vent_mm: this.ventMm } };
   }
 }
-function computeMetrics(rows, badRows) {
+function rateCheck(actualHz, expectedHz) {
+  const expected = Number(expectedHz) || 0;
+  if (!expected || !actualHz) return { expected_hz: expected, discrepancy_pct: null, flagged: false };
+  const pct = ((actualHz - expected) / expected) * 100;
+  return { expected_hz: expected, discrepancy_pct: pct, flagged: Math.abs(pct) > 10 };
+}
+function computeMetrics(rows, badRows, expectedHz = 0) {
   const n = rows.length;
   const out = {
     rows: n, bad_rows: badRows,
@@ -958,6 +1035,7 @@ function computeMetrics(rows, badRows) {
     ...out,
     duration_s: n > 1 ? (t[n - 1] - t[0]) / 1000 : 0,
     rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps,
+    ...rateCheck(medDt > 0 ? 1000 / medDt : 0, expectedHz),
     pa_min: lo, pa_max: hi, pa_mean: mean, pa_p2p: exc, pa_stdev: stdev,
     rise_ms: riseMs, fall_ms: fallMs, cc_max: Math.max(...cc),
   };
@@ -1025,7 +1103,7 @@ function finishMeasure(test) {
   state.measureTimeout = null;
   state.measureCancel = null;
   const rows = state.trace;
-  const m = computeMetrics(rows, state.traceBadRows);
+  const m = computeMetrics(rows, state.traceBadRows, Number($("m-expected-rate")?.value) || 0);
   const verdict = verdictFor(test, m, rows, state.measureRequestedS);
   const stop = {
     test, verdict, measured: measuredText(test, m), metrics: m,
@@ -1041,6 +1119,10 @@ function finishMeasure(test) {
   $("mPeak").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
   $("mRise").textContent = `${m.rise_ms ?? "—"} / ${m.fall_ms ?? "—"} ms`;
   $("mRate").textContent = `${fmt(m.rate_hz, 1)} Hz / ${m.gaps} gaps / ${m.rows} rows`;
+  $("mRateCheck").textContent = m.expected_hz
+    ? `expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%)${m.flagged ? " — ⚠ rate discrepancy >10%" : ""}`
+    : "no expected rate set";
+  if (m.flagged) log(`⚠ Sampling rate discrepancy: expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${fmt(m.discrepancy_pct, 1)}%). Check firmware ODR/oversampling settings.`);
   setMeasureState("done — " + verdict);
   log(`${test} done: ${stop.measured} → ${verdict}.`);
   if (m.bad_rows > 0) {
@@ -1086,17 +1168,27 @@ async function startMeasure() {
 }
 async function realMeasure(test, durationS, tubeMm, ventMm) {
   if (!("serial" in navigator)) { log("ERROR: no WebSerial — switch to Mock mode."); setMeasureState("idle"); state.measuring = false; state.measureFinished = true; return; }
-  // The flash/identify connection holds the same port; release it before measuring.
-  const openReal = state.devices.filter((d) => d.kind === "real" && d.port);
-  for (const d of openReal) {
-    log("Releasing the flash/identify connection before measuring…");
-    await disconnectDevice(d.id, { logIt: true });
+  // Shared device: release only the loader transport, keep the device row
+  // and its port for Measure. Explicit × is the full disconnect.
+  const shared = activeDevice();
+  if (shared && shared.kind === "real" && shared.loader) {
+    log("Releasing the flash/identify transport; shared device stays connected for Measure…");
+    await releaseTransportKeepDevice(shared);
   }
   const parser = new SerialTraceParser(tubeMm, ventMm);
   let port = null;
   let reader = null;
   try {
-    port = await navigator.serial.requestPort();
+    const sharedDev = activeDevice();
+    if (sharedDev && sharedDev.kind === "real" && sharedDev.port) {
+      port = sharedDev.port;
+      log("Measuring on the shared connected device (no new port pick).");
+    } else {
+      port = await navigator.serial.requestPort();
+      const dev = { id: uuid(), kind: "real", chip: "ESP32-S3 (measure)", mac: "—", features: "—", fwVersion: "unreported", verify: "No flash yet", portLabel: "USB serial", port, transport: null, loader: null, identified: false, needsIdentify: true };
+      try { const info = port.getInfo?.() || {}; if (info.usbVendorId) dev.portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`; } catch (_) {}
+      state.devices.push(dev); setActiveDevice(dev.id);
+    }
     await port.open({ baudRate: 115200 });
     state.measurePort = port;
     try {
@@ -1193,6 +1285,7 @@ function identity() {
     bin_sha256: state.bin ? state.bin.sha256 : "nofile",
     fw_version: state.device?.fwVersion || "unreported",
     hardware_build_id: hardwareBuildId(),
+    build_alias: buildAlias(),
     components: componentsValue(),
   };
 }
@@ -1214,6 +1307,7 @@ function buildSessionRows() {
     tn("trace.bad_rows", m.bad_rows, "count");
     tn("trace.duration_s", fmt(m.duration_s, 3), "s");
     tn("trace.rate_hz", fmt(m.rate_hz, 2), "Hz");
+    if (m.expected_hz) { tn("trace.expected_rate_hz", fmt(m.expected_hz, 2), "Hz"); tn("trace.rate_discrepancy_pct", fmt(m.discrepancy_pct, 2), "%"); }
     tn("trace.gaps", m.gaps, "count");
     tn("trace.pa_min", fmt(m.pa_min, 3), "Pa");
     tn("trace.pa_max", fmt(m.pa_max, 3), "Pa");
@@ -1336,7 +1430,7 @@ async function selfTest() {
     restoreSession({ "s-host": "mock", "s-port": "mock" });
     ok("saved mock host/port ignored in Real mode", $("s-host").value === "" && $("s-port").value === "", `host "${$("s-host").value}" port "${$("s-port").value}"`);
     restoreSession({ "s-hw": "CFG-001" });
-    ok("legacy CFG-001 loads as A1;A2", componentsValue() === "A1;A2" && hardwareBuildId() === "CFG-001", `build ${hardwareBuildId()}, components ${componentsValue()}`);
+    ok("legacy CFG-001 loads as A1;A2 alias, canonical id separate", componentsValue() === "A1;A2" && buildAlias() === "CFG-001" && hardwareBuildId() === "HW-5483+6413", `build ${hardwareBuildId()}, components ${componentsValue()}`);
     // serial CSV parser: all three sketch formats, headers, comments and bad lines
     const p2 = new SerialTraceParser(150, 0);
     ok("serial header t_ms,pa recognised", p2.parse("t_ms,pa").type === "header" && p2.format === "pa");
@@ -1389,7 +1483,7 @@ async function selfTest() {
     setSelectedComponents(["A1", "A2", "A3"]);
     $("s-build-custom").value = "";
     refreshBuildPreview();
-    ok("component selection builds readable id", hardwareBuildId() === "HW-A1-A2-A3" && componentsValue() === "A1;A2;A3", `${hardwareBuildId()} / ${componentsValue()}`);
+    ok("component selection builds canonical sorted stack id", hardwareBuildId() === "HW-5483+5880+6413" && componentsValue() === "A1;A3;A2", `${hardwareBuildId()} / ${componentsValue()}`);
     computeSessionId();
     await mockFlash();
     ok("mock flash completes", true);
@@ -1413,7 +1507,7 @@ async function selfTest() {
     const problems = validateCsv(text);
     ok("session CSV validates (v2, 21 cols, identity complete)", problems.length === 0, problems.slice(0, 3).join("; "));
     const csvCols = parseCsvLine(text.split("\n")[0]);
-    ok("session CSV has components column", csvCols.length === 21 && csvCols[20] === "components" && rows.every((r) => r.components === "A1;A2;A3"), `cols ${csvCols.length}, components ${rows[0]?.components}`);
+    ok("session CSV has components column", csvCols.length === 21 && csvCols[20] === "components" && rows.every((r) => r.components === "A1;A3;A2"), `cols ${csvCols.length}, components ${rows[0]?.components}`);
     ok("session CSV has rows for both stops", rows.length > 20, `${rows.length} rows`);
     const tc02 = traceCsv(state.stops[0]);
     const tc03 = traceCsv(state.stops[1]);
@@ -1421,7 +1515,27 @@ async function selfTest() {
     ok("each stop points at its own trace file", state.stops[0].traceFile !== state.stops[1].traceFile, `${state.stops[0].traceFile} vs ${state.stops[1].traceFile}`);
     const j = JSON.parse(sessionJson());
     ok("session JSON parses, schema 2", j.schema === 2 && j.stops.length === 2);
-    ok("session JSON includes components", j.session.components === "A1;A2;A3" && j.session.hardware_build_id === "HW-A1-A2-A3", `${j.session.hardware_build_id} / ${j.session.components}`);
+    ok("session JSON includes components", j.session.components === "A1;A3;A2" && j.session.hardware_build_id === "HW-5483+5880+6413", `${j.session.hardware_build_id} / ${j.session.components}`);
+    // in-page confirm: cancel then accept, no native dialog
+    const cancelP = confirmInPage("Test?", ["line"], "Go");
+    $("confirmNoBtn").click();
+    ok("in-page confirm cancel resolves false", (await cancelP) === false && $("confirmPanel").hidden);
+    const acceptP = confirmInPage("Test?", ["line"], "Go");
+    $("confirmYesBtn").click();
+    ok("in-page confirm accept resolves true", (await acceptP) === true && $("confirmPanel").hidden);
+    ok("fuzzy filter matches subsequence", fuzzyMatch("bmp585", "a2 bmp585 adafruit 6413 sensor") && fuzzyMatch("feather", "esp32-s3 tft feather") && !fuzzyMatch("xyz", "bmp585"));
+    $("componentFilter").value = "bmp"; filterComponents();
+    const visibleRows = [...document.querySelectorAll(".component-row")].filter((tr) => !tr.hidden);
+    ok("component filter narrows table", visibleRows.length === 1 && visibleRows[0].textContent.includes("BMP585"), `${visibleRows.length} visible`);
+    $("componentFilter").value = ""; filterComponents();
+    setSelectedComponents(["A2", "A1"]); $("s-build-custom").value = "my alias"; refreshBuildPreview();
+    ok("alias never overwrites canonical stack id", hardwareBuildId() === "HW-5483+6413" && buildAlias() === "my alias" && componentsValue() === "A1;A2", `${hardwareBuildId()} / ${buildAlias()}`);
+    $("s-build-custom").value = "";
+    const rc = rateCheck(50, 80);
+    ok("rate discrepancy flagged >10%", rc.flagged && Math.abs(rc.discrepancy_pct + 37.5) < 0.01, `${fmt(rc.discrepancy_pct, 1)}%`);
+    ok("rate within 10% not flagged", !rateCheck(76, 80).flagged);
+    const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
+    ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
     drawChart();
   } catch (e) {
     out.push("FAIL exception: " + (e?.message || e));
@@ -1459,6 +1573,11 @@ function init() {
   if ("serial" in navigator) navigator.serial.getPorts().then(async (ports) => {
     for (const pt of ports) { if (pt.readable) { try { await pt.close(); log("Closed a previously-open granted port on load."); } catch (_) {} } }
   }).catch(() => {});
+  $("confirmYesBtn").addEventListener("click", () => settleConfirm(true));
+  $("confirmNoBtn").addEventListener("click", () => settleConfirm(false));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && confirmResolve) settleConfirm(false); });
+  $("componentFilter").addEventListener("input", filterComponents);
+  $("clearComponentsBtn").addEventListener("click", () => { setSelectedComponents([]); renderBuildPicker(); refreshBuildPreview(); refreshExportState(); persistSession(); });
   $("m-test").addEventListener("change", () => {
     $("m-duration").value = $("m-test").value === "M-02" ? 60 : 10;
   });

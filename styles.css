@@ -330,3 +330,28 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   .component-opt input { width: 22px; height: 22px; }
   .dropzone { padding: 22px 14px; }
 }
+
+/* UI pass: foldable cards, resizable log, component catalogue, in-page confirm */
+main { max-width: 1400px; }
+@media (min-width: 1100px) {
+  main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 0 12px; align-items: start; }
+  main > .panel, main > .foot { grid-column: 1; }
+  main > .log-panel { grid-column: 2; grid-row: 1 / span 6; position: sticky; top: 10px; resize: horizontal; overflow: auto; min-width: 260px; max-width: 60vw; }
+  .log-panel .log { height: calc(100vh - 180px); }
+}
+@media (max-width: 1099px) {
+  .log-panel { resize: vertical; overflow: auto; min-height: 160px; }
+}
+.confirm-panel { margin: 12px 0; padding: 12px; border: 2px solid var(--accent); border-radius: 8px; background: var(--surface2); }
+.confirm-panel .actions { margin-bottom: 0; }
+#componentFilter { margin: 4px 0 6px; }
+.component-table-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.component-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.component-row { cursor: pointer; white-space: nowrap; }
+.component-row td { padding: 6px 8px; border-bottom: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.component-row:hover { background: var(--surface2); }
+.component-row.selected { background: var(--drag-bg); box-shadow: inset 3px 0 0 var(--accent); }
+.component-row.selected .component-name { font-weight: 600; }
+.component-row input { width: auto; accent-color: var(--accent); }
+.component-model, .component-role { color: var(--muted); }
+.selected-line { font-size: 13px; margin: 8px 0 0; }

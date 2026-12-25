@@ -64,10 +64,12 @@
       <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
       <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
       <div class="wide">
-        <span class="field-label">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). The hardware build id is built from the picked components (for example HW-A1-A2), or the custom id field overrides it. Old CFG-001/002/003 sessions still load.">?</button></span>
-        <div id="buildComponents" class="component-list" role="group" aria-label="Build components"></div>
-        <label class="build-custom"><span>Custom hardware build id (optional — overrides the id built from the components)</span><input id="s-build-custom" placeholder="e.g. HW-tube-300" autocomplete="off"></label>
-        <p class="field-note">Hardware build id: <code id="buildIdText">—</code></p>
+        <span class="field-label">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></span>
+        <input id="componentFilter" type="search" placeholder="Filter parts — type to fuzzy-search name, model, role…" aria-label="Filter build components" autocomplete="off">
+        <div class="component-table-wrap"><table class="component-table" aria-label="Build components"><tbody id="buildComponents"></tbody></table></div>
+        <p class="selected-line">Selected: <span id="selectedComponents">none</span> <button id="clearComponentsBtn" class="btn btn-small btn-ghost" type="button" hidden>Clear all ×</button></p>
+        <label class="build-custom"><span>Build alias (optional — friendly label only, never overwrites the canonical stack id)</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
+        <p class="field-note">Canonical stack id: <code id="buildIdText">—</code> · Alias: <code id="buildAliasText">—</code></p>
       </div>
       <label class="wide"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
     </div>
@@ -143,6 +145,11 @@
       <button id="flashBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Load a valid .bin and connect + identify the Feather first."><span class="btn-label">Flash</span></button>
       <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled>Cancel</button>
     </div>
+    <div id="confirmPanel" class="confirm-panel" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmBody" hidden>
+      <strong id="confirmTitle">Confirm</strong>
+      <div id="confirmBody"></div>
+      <div class="actions"><button id="confirmYesBtn" class="btn btn-primary" type="button">Confirm</button><button id="confirmNoBtn" class="btn" type="button">Cancel</button></div>
+    </div>
     <p class="status" id="flashStatus" role="status" aria-live="polite" hidden></p>
     <div class="progress" id="flashProgress" hidden role="progressbar" aria-label="Flash progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
       <div class="progress-bar"><span id="flashBar"></span></div>
@@ -164,10 +171,12 @@
       <label><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="60"></label>
       <label><span>Tube length (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
       <label><span>Vent (mm, 0 = sealed / guide-direct)</span><input id="m-vent" type="number" min="0" value="0"></label>
+      <label><span>Expected sample rate (Hz)</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
     </div>
     <details class="field-note" open><summary>Notes</summary><p>Re-zero runs automatically at the start (also Boot button, or <code>z</code> over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release.</p>
     <p>Accepted serial CSV: SEN-01 <code>t_ms,pa</code> (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run stopped before 80% of its duration, is a <strong>fail</strong> — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.</p>
     </details>
+    <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
     <div class="actions">
       <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
       <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
@@ -187,6 +196,7 @@
       <div><dt>Peak delta / CC max</dt><dd id="mPeak">—</dd></div>
       <div><dt>Rise / fall</dt><dd id="mRise">—</dd></div>
       <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
+      <div><dt>Expected vs actual rate</dt><dd id="mRateCheck">—</dd></div>
     </dl>
   </div>
 </details>
@@ -206,13 +216,14 @@
   </div>
 </details>
 
-<section class="panel" aria-label="Log">
+<details class="panel log-panel" open aria-label="Log">
+  <summary><span class="panel-title">Debug log</span> <span class="panel-hint">drag corner to resize</span></summary>
   <div class="panel-body">
     <div class="log-head"><strong>Log</strong> <button id="copyLogBtn" class="btn btn-small btn-ghost" type="button">Copy</button> <button id="clearLogBtn" class="btn btn-small btn-ghost" type="button">Clear</button></div>
     <span id="srStatus" class="sr-only" role="status" aria-live="polite"></span>
     <pre id="log" class="log"></pre>
   </div>
-</section>
+</details>
 
 <div id="selftest" hidden></div>
 
