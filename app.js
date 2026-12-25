@@ -16,11 +16,9 @@ const LEGACY_BUILD_MAP = {
 // Component list: source is custom-controller/BOM-2026-11-28.md. build-components.json
 // is the source of truth at runtime; this copy is the fallback if the fetch fails.
 const BUILD_COMPONENTS_FALLBACK = [
-  { component_id: "A1", role: "mcu", name: "ESP32-S3 TFT Feather", part: "Adafruit 5483", phase: "" },
+  { component_id: "A1", role: "mcu", name: "ESP32-S3 TFT Feather", part: "Adafruit 5483", phase: "", flash_mb: 4 },
   { component_id: "A2", role: "sensor", name: "BMP585", part: "Adafruit 6413", phase: "" },
   { component_id: "A3", role: "encoder", name: "STEMMA QT encoder", part: "Adafruit 5880", phase: "" },
-  { component_id: "4692", role: "tilt", name: "LSM6DSO32", part: "Adafruit 4692", phase: "phase 2 deferred" },
-  { component_id: "4503", role: "tilt", name: "LSM6DS3TR-C", part: "Adafruit 4503", phase: "phase 2 deferred" },
 ];
 let buildComponents = [];
 async function loadBuildComponents() {
@@ -35,6 +33,7 @@ async function loadBuildComponents() {
       name: String(c.name ?? "").trim(),
       part: String(c.part ?? "").trim(),
       phase: String(c.phase ?? "").trim(),
+      flash_mb: Number(c.flash_mb) || 0,
     })).filter((c) => c.component_id);
     if (!clean.length) throw new Error("no components in file");
     buildComponents = clean;
@@ -162,6 +161,17 @@ function canonicalStackId() {
 }
 function buildAlias() { return $("s-build-custom")?.value.trim() || ""; }
 function hardwareBuildId() { return canonicalStackId(); }
+function selectedFlashMb() {
+  const sizes = selectedComponents().map((c) => Number(c.flash_mb) || 0).filter((n) => n > 0);
+  return sizes.length ? Math.max(...sizes) : 0;
+}
+function updateBackupLabel() {
+  const label = $("backupLabel");
+  if (label) label.textContent = "Backup (current full flash image)";
+  const size = $("backupSize");
+  const mb = selectedFlashMb();
+  if (size) { size.textContent = mb ? ` · ${mb} MB` : ""; size.hidden = !mb; }
+}
 function fuzzyMatch(query, text) {
   const q = String(query || "").toLowerCase().replace(/\s+/g, "");
   if (!q) return true;
@@ -230,6 +240,7 @@ function refreshBuildPreview() {
   const line2 = document.createElement("div");
   line2.textContent = "Components: " + (sel.length ? sel.map((c) => c.component_id).join(";") : "none selected");
   preview.append(line, line2);
+  updateBackupLabel();
 }
 function restoreSession(saved) {
   if (!saved || typeof saved !== "object") return;
@@ -339,7 +350,8 @@ function applyMode(mode, { logIt = true } = {}) {
   }
   updateConnectControl();
   const prep = $("connectPrep");
-  if (prep) prep.hidden = state.mode === "mock";
+  if (prep) prep.classList.toggle("is-mock", state.mode === "mock");
+  const prepMock = $("prepMock"); if (prepMock) prepMock.hidden = state.mode !== "mock";
   const preferred = state.mode === "mock"
     ? state.devices.find((d) => d.kind === "mock")
     : ((activeDevice()?.kind === "real" ? activeDevice() : state.devices.find((d) => d.kind === "real")));
@@ -475,10 +487,12 @@ function updateActionHelpers() {
   const connectNeed = state.mode === "mock" ? "Press Connect mock device first." : "Connect + identify the Feather in download mode first.";
   updateConnectControl();
   const backup = $("backupBtn");
+  const flashMb = selectedFlashMb();
+  const imageLabel = flashMb ? `full ${flashMb} MB flash` : "current full flash image";
   if (backup) backup.dataset.help = status !== "idle"
     ? busyText
-    : !ready ? connectNeed + " Backup holds the port for the read and saves the full 4 MB flash plus metadata JSON."
-    : "Reads the full 4 MB flash and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.";
+    : !ready ? `${connectNeed} Backup holds the port for the read and saves the ${imageLabel} plus metadata JSON.`
+    : `Reads the ${imageLabel} and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.`;
   const flash = $("flashBtn");
   if (flash) {
     const offset = Number($("binOffset")?.value || 0).toString(16);
@@ -856,12 +870,15 @@ function parsePartitionTable(bytes) {
 }
 async function backupFlash() {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  if (!(await confirmInPage("Back up full flash?", ["Back up full 4 MB flash? This is one continuous read; the device stays in download mode until done. Do not unplug."], "Back up"))) { log("Backup cancelled."); setFlashStatus("Backup cancelled.", "info"); return; }
+  const flashMb = selectedFlashMb();
+  const total = flashMb ? flashMb * 1024 * 1024 : FLASH_SIZE_BYTES;
+  const imageLabel = flashMb ? `full ${flashMb} MB flash` : "current full flash image";
+  if (!(await confirmInPage("Back up full flash?", [`Back up the ${imageLabel}? This is one continuous read; the device stays in download mode until done. Do not unplug.`], "Back up"))) { log("Backup cancelled."); setFlashStatus("Backup cancelled.", "info"); return; }
   if (state.mode === "mock") {
     const fake = new Uint8Array(4096).fill(0xe9);
     downloadBytes(`feather-full-flash-backup-${stamp}-mock.bin`, fake);
-    setFlashStatus("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).", "ok");
-    log("Mock backup downloaded (4 KiB stand-in; real backup is full 4 MB).");
+    setFlashStatus(`Mock backup downloaded (4 KiB stand-in; real backup is the ${imageLabel}).`, "ok");
+    log(`Mock backup downloaded (4 KiB stand-in; real backup is the ${imageLabel}).`);
     return;
   }
   const dev = activeDevice();
@@ -870,13 +887,13 @@ async function backupFlash() {
   try {
     state.flash.op = "backup";
     setFlashState("flashing");
-    setFlashStatus("Backing up full 4 MB flash — do not unplug.", "info");
+    setFlashStatus(`Backing up ${imageLabel} — do not unplug.`, "info");
     let got = 0;
-    flashProgress(0, FLASH_SIZE_BYTES);
+    flashProgress(0, total);
     const t0 = performance.now();
     // Single readFlash only: esptool-js 0.7.1 leaves the stub 16-byte digest unread after each
     // read (issue #273), so a second read on the same connection can start with stale bytes.
-    const dump = await loader.readFlash(0, FLASH_SIZE_BYTES, (packet) => { got += packet.length; flashProgress(Math.min(got, FLASH_SIZE_BYTES), FLASH_SIZE_BYTES); });
+    const dump = await loader.readFlash(0, total, (packet) => { got += packet.length; flashProgress(Math.min(got, total), total); });
     const dt = (performance.now() - t0) / 1000;
     const parts = parsePartitionTable(dump.subarray(0x8000, 0x9000));
     const ota0 = parts.find((p) => p.type === 0 && p.subtype === 0x10) || null;
@@ -1501,6 +1518,11 @@ async function selfTest() {
     $("s-build-custom").value = "";
     refreshBuildPreview();
     ok("component selection builds canonical sorted stack id", hardwareBuildId() === "HW-5483+5880+6413" && componentsValue() === "A1;A3;A2", `${hardwareBuildId()} / ${componentsValue()}`);
+    ok("backup size follows the selected hardware entry (4 MB)", $("backupLabel").textContent === "Backup (current full flash image)" && !$("backupSize").hidden && /4 MB/.test($("backupSize").textContent) && /4 MB/.test($("backupBtn").textContent), $("backupBtn").textContent.trim());
+    setSelectedComponents([]); refreshBuildPreview();
+    ok("backup label invents no size without hardware", $("backupLabel").textContent === "Backup (current full flash image)" && $("backupSize").hidden && !/MB/.test($("backupBtn").textContent), $("backupBtn").textContent.trim());
+    setSelectedComponents(["A1", "A2", "A3"]); refreshBuildPreview();
+    ok("Backup + Flash are a grouped pair inside Select Firmware Image", !!$("backupBtn").closest(".flash-action-pair") && $("flashBtn").closest(".flash-action-pair") === $("backupBtn").closest(".flash-action-pair") && $("backupBtn").closest(".board-block") === $("dropzone").closest(".board-block") && $("dropzone").closest(".board-block").querySelector(".board-title").textContent === "Select Firmware Image");
     computeSessionId();
     await mockFlash();
     ok("mock flash completes", true);
@@ -1553,13 +1575,29 @@ async function selfTest() {
     ok("rate within 10% not flagged", !rateCheck(76, 80).flagged);
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
-    ok("Sensirion SDP alternative is not in build picker", !buildComponents.some((c) => /sensirion|sdp/i.test(c.name + " " + c.part)));
+    const pickerRows = [...document.querySelectorAll(".component-row")];
+    ok("picker lists owned BOM parts only (no phase-2 tilt, no Sensirion)", buildComponents.length === 3 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3" && pickerRows.length === 3 && !/LSM6|4503|4692|SDP|Sensirion|phase 2/i.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
     ok("panel titles are Firmware/Session/Monitor/Export/Debugging", ["flash", "session", "measure", "export", "logPanel"].map((id) => $(id).querySelector(".panel-title").textContent.trim()).join("/") === "Firmware/Session/Monitor/Export/Debugging");
+    ok("Connect + Mock are embedded in Connected devices; no separate Mode row", $("connectBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && $("mockBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && !document.querySelector(".mode-row") && !!$("connectPrep").querySelector(".help") && $("connectBtn").textContent.trim() === "Connect + identify device");
+    ok("Identity and Record are the first two session cards, Hardware build last", [...document.querySelectorAll("#session .session-layout > div")].map((d) => d.className.split(" ")[0]).join("/") === "session-fields/session-record/hardware-stack");
     ok("connect precedes session and bin follows device", $("flash").compareDocumentPosition($("session")) & Node.DOCUMENT_POSITION_FOLLOWING && $("connectBtn").compareDocumentPosition($("dropzone")) & Node.DOCUMENT_POSITION_FOLLOWING);
     ok("cancel hidden until flashing", $("cancelFlashBtn").hidden);
     ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 5);
     ok("Monitor notes moved into a (?) helper", !$("measure").querySelector("details.field-note") && /Re-zero/.test($("measureNotesHelp").dataset.help || ""));
-    ok("monitor fields use compact fixed labels", ["Duration (s)", "Tube (mm)", "Vent", "Sample-polling rate (Hz)"].every((t) => [...document.querySelectorAll("#measure .monitor-fields .field > span")].some((s) => s.textContent.trim() === t)) && getComputedStyle(document.querySelector("#measure .monitor-fields .field")).gridTemplateColumns.split(" ").length === 2);
+    ok("monitor fields use min-content labels with padding (Data Rate)", ["Duration (s)", "Tube (mm)", "Vent", "Data Rate"].every((t) => [...document.querySelectorAll("#measure .monitor-fields .field > span")].some((s) => s.textContent.trim() === t)) && !/Sample-polling rate/.test($("measure").textContent) && [...document.querySelectorAll("#measure .monitor-fields .field")].every((f) => getComputedStyle(f).display === "grid" && getComputedStyle(f).gridTemplateColumns.split(" ").length === 2));
+    const mfNoOverlap = [...document.querySelectorAll("#measure .monitor-fields .field")].every((f) => {
+      const sp = f.querySelector(":scope > span"); const ctl = f.querySelector("input, select");
+      if (!sp || !ctl) return false;
+      const sr = sp.getBoundingClientRect(), cr = ctl.getBoundingClientRect();
+      return sp.scrollWidth <= sp.clientWidth + 1 && sr.right <= cr.left + 0.5;
+    });
+    ok("monitor labels and fields do not overlap or truncate", mfNoOverlap);
+    ok("exactly one interactive Test select", document.querySelectorAll("select#m-test").length === 1 && document.querySelectorAll(".monitor-fields .test-field").length === 1 && $("m-test").tagName === "SELECT" && $("m-test").options.length === 2);
+    const testSel = $("m-test");
+    testSel.value = "M-03"; testSel.dispatchEvent(new Event("change"));
+    const testChanged = $("m-duration").value === "10";
+    testSel.value = "M-02"; testSel.dispatchEvent(new Event("change"));
+    ok("Test select works and sets the duration", testChanged && $("m-duration").value === "60", `duration ${$("m-duration").value}`);
     updateRateHelper(50);
     ok("rate helper shows expected and measured Hz", $("rateExpected").textContent === "80" && $("rateMeasured").textContent === "50.0", `expected ${$("rateExpected").textContent} Hz, measured ${$("rateMeasured").textContent} Hz`);
     const modeBefore = state.mode;
@@ -1569,13 +1607,30 @@ async function selfTest() {
     ok("separate Mock button toggles mode and back", mockToggled && state.mode === modeBefore && $("mockBtn").getAttribute("aria-pressed") === (state.mode === "mock" ? "true" : "false"), `mode ${state.mode}`);
     ok("no no-.bin bubble on Firmware image", !$("binPill"));
     ok("merged/app hint is one short line", $("flash").querySelector(".drop-hint").textContent.trim() === "Merged → 0x0 · app → 0x10000");
-    ok("copy overlays sit inside Export and Debugging panels", $("copyCsvBtn").closest("#export") === $("export") && $("copyLogBtn").closest("#logPanel") === $("logPanel") && getComputedStyle($("copyCsvBtn")).fontWeight === "600" && getComputedStyle($("copyCsvBtn")).fontSize === getComputedStyle($("export").querySelector(".panel-title")).fontSize);
+    const hdrA = getComputedStyle($("export").querySelector(".panel-title"));
+    const hdrB = getComputedStyle($("logPanel").querySelector(".panel-title"));
+    ok("Export and Debugging headers use the same typography", hdrA.fontFamily === hdrB.fontFamily && hdrA.fontSize === hdrB.fontSize && hdrA.fontWeight === hdrB.fontWeight && hdrA.letterSpacing === hdrB.letterSpacing, `${hdrA.fontSize}/${hdrA.fontWeight} vs ${hdrB.fontSize}/${hdrB.fontWeight}`);
+    ok("copy/clear are overlays inside the output blocks, not card headers", !$("copyCsvBtn").closest("summary") && !$("copyLogBtn").closest("summary") && !$("clearLogBtn").closest("summary") && $("copyCsvBtn").closest(".output-wrap")?.querySelector("#exportBuildPreview") === $("exportBuildPreview") && $("copyLogBtn").closest(".output-wrap")?.querySelector("#log") === $("log") && $("copyLogBtn").parentElement === $("clearLogBtn").parentElement);
+    ok("topbar is pinned (sticky)", getComputedStyle(document.querySelector(".topbar")).position === "sticky");
+    ok("mobile section chevron nav exists", !!$("sectionNav") && !!$("sectionPrev") && !!$("sectionNext") && $("sectionPrev").getAttribute("aria-label") === "Previous section" && $("sectionNext").getAttribute("aria-label") === "Next section");
+    const themeMenu = $("themeOpts"), themeToggle = $("themeDrawerToggle");
+    const themeStartClosed = themeMenu.hidden && themeToggle.getAttribute("aria-expanded") === "false";
+    themeToggle.click();
+    const themeOpened = !themeMenu.hidden && themeToggle.getAttribute("aria-expanded") === "true";
+    const prevTheme = document.documentElement.dataset.theme || "auto";
+    document.querySelector('.theme-opt[data-theme-value="dark"]').click();
+    const themePickedClosed = themeMenu.hidden && document.documentElement.dataset.theme === "dark";
+    document.querySelector(`.theme-opt[data-theme-value="${prevTheme}"]`).click();
+    ok("appearance menu starts collapsed and auto-collapses after a pick", themeStartClosed && themeOpened && themePickedClosed && themeMenu.hidden && document.documentElement.dataset.theme === prevTheme);
     ok("design tokens only, no Tailwind CDN", !document.querySelector('script[src*="tailwind"], link[href*="tailwind"]') && getComputedStyle(document.documentElement).getPropertyValue("--accent").trim().length > 0);
     const hwWrap = document.querySelector(".component-table-wrap");
     const hwTable = document.querySelector(".component-table");
     const expectNameCh = Math.max(...buildComponents.map((c) => c.name.length)) + 2;
     const expectModelCh = Math.max(...buildComponents.map((c) => (c.part || c.component_id).length)) + 2;
     ok("hardware table has no horizontal scrollbar", hwWrap.scrollWidth <= hwWrap.clientWidth + 1, `${hwWrap.scrollWidth}px content / ${hwWrap.clientWidth}px wrap`);
+    const hwNames = [...document.querySelectorAll(".component-name")];
+    const hwRight = hwWrap.getBoundingClientRect().right;
+    ok("hardware item names show in full; overflow stays scrollable but hidden", hwNames.length === 3 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && getComputedStyle(hwWrap).overflowX === "auto" && getComputedStyle(hwWrap).scrollbarWidth === "none", hwNames.map((td) => td.textContent.trim()).join(" | "));
     ok("hardware min column width follows longest item", Number(hwTable.style.getPropertyValue("--hw-name-ch")) === expectNameCh && Number(hwTable.style.getPropertyValue("--hw-model-ch")) === expectModelCh, `${hwTable.style.getPropertyValue("--hw-name-ch")} / ${hwTable.style.getPropertyValue("--hw-model-ch")}`);
     const firstRowH = document.querySelector(".component-row")?.getBoundingClientRect().height || 0;
     const searchH = $("componentFilter").getBoundingClientRect().height;
@@ -1713,11 +1768,43 @@ function initTheme() {
   try { saved = localStorage.getItem("toiki-theme") || "auto"; } catch (_) {}
   apply(saved);
   const toggle = $("themeDrawerToggle");
-  const setOpen = (open) => { wrap.classList.toggle("open", open); toggle?.setAttribute("aria-expanded", open ? "true" : "false"); };
-  toggle?.addEventListener("click", () => setOpen(!wrap.classList.contains("open")));
-  wrap.addEventListener("mouseleave", () => setOpen(false));
+  const menu = $("themeOpts");
+  const setOpen = (open) => {
+    if (menu) menu.hidden = !open;
+    wrap.classList.toggle("open", open);
+    toggle?.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  setOpen(false);
+  toggle?.addEventListener("click", (e) => { e.stopPropagation(); setOpen(!!menu && menu.hidden); });
   document.addEventListener("click", (e) => { if (!wrap.contains(e.target)) setOpen(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
   opts.forEach((o) => o.addEventListener("click", () => { apply(o.dataset.themeValue); setOpen(false); }));
+}
+
+// Mobile/touch section navigation: chevrons jump between the five panels.
+function initSectionNav() {
+  const nav = $("sectionNav");
+  if (!nav) return;
+  const items = [["flash", "Firmware"], ["session", "Session"], ["measure", "Monitor"], ["export", "Export"], ["logPanel", "Debugging"]];
+  let idx = 0;
+  const label = (i) => { const el = $("sectionNow"); if (el) el.textContent = items[i][1]; };
+  const go = (i) => {
+    idx = (i + items.length) % items.length;
+    label(idx);
+    const el = $(items[idx][0]);
+    if (!el) return;
+    if (el.tagName === "DETAILS") el.open = true;
+    el.scrollIntoView({ block: "start" });
+  };
+  $("sectionPrev")?.addEventListener("click", () => go(idx - 1));
+  $("sectionNext")?.addEventListener("click", () => go(idx + 1));
+  const syncOnScroll = () => {
+    const top = document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0;
+    let next = 0;
+    items.forEach(([id], i) => { const el = $(id); if (el && el.getBoundingClientRect().top <= top + 24) next = i; });
+    if (next !== idx) { idx = next; label(idx); }
+  };
+  window.addEventListener("scroll", syncOnScroll, { passive: true });
 }
 
 function initHelpPopover() {
@@ -1838,4 +1925,5 @@ function initHelpPopover() {
 
 initHelpPopover();
 initTheme();
+initSectionNav();
 loadBuildComponents().finally(init);

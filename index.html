@@ -10,38 +10,57 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brand-mark" aria-hidden="true"></span><h1>Custom Controller <span>Flash + measure</span></h1></div>
-  <div class="topmeta">
-    <div class="theme-switch" id="themeSwitch" role="group" aria-label="Theme">
-      <button type="button" class="theme-opt" data-theme-value="auto" aria-label="Auto — follow system" aria-pressed="true" data-help="Auto — follow the system light/dark setting.">
-        <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <defs><clipPath id="themeHalf"><path d="M3 3l14 14H3z"/></clipPath></defs>
-          <circle cx="10" cy="10" r="7.25" fill="#1b222c"/>
-          <circle cx="10" cy="10" r="7.25" fill="#f1f4f8" clip-path="url(#themeHalf)"/>
-          <circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.4"/>
-        </svg>
-      </button>
-      <button type="button" class="theme-opt" data-theme-value="light" aria-label="Light" aria-pressed="false" data-help="Light theme.">
-        <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <circle cx="10" cy="10" r="3.2" fill="currentColor"/>
-          <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M10 2.2v2.1M10 15.7v2.1M2.2 10h2.1M15.7 10h2.1M4.5 4.5l1.5 1.5M14 14l1.5 1.5M15.5 4.5L14 6M6 14l-1.5 1.5"/>
-          </g>
-        </svg>
-      </button>
-      <button type="button" class="theme-opt" data-theme-value="dark" aria-label="Dark" aria-pressed="false" data-help="Dark theme.">
-        <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <path d="M16.5 12.6A6.7 6.7 0 0 1 7.4 3.5a6.8 6.8 0 1 0 9.1 9.1Z" fill="currentColor"/>
-        </svg>
-      </button>
-      <button type="button" class="theme-opt" data-theme-value="sepia" aria-label="Sepia custom theme" aria-pressed="false" data-help="Custom sepia theme.">
-        <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-          <path d="M3 17l1-4.2L14.2 2.6a1.4 1.4 0 0 1 2 0l1.2 1.2a1.4 1.4 0 0 1 0 2L7.2 16 3 17Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-          <path d="M12.8 4l3.2 3.2" stroke="currentColor" stroke-width="1.5"/>
-        </svg>
-      </button>
+  <div class="topbar-row">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><h1>Custom Controller <span>Flash + measure</span></h1></div>
+    <div class="topmeta">
+      <div class="theme-menu" id="themeSwitch">
+        <button type="button" class="theme-toggle" id="themeDrawerToggle" aria-expanded="false" aria-controls="themeOpts" aria-label="Appearance" title="Appearance">
+          <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+            <circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            <path d="M10 2.75a7.25 7.25 0 0 0 0 14.5z" fill="currentColor"/>
+          </svg>
+        </button>
+        <div class="theme-opts" id="themeOpts" role="group" aria-label="Theme" hidden>
+          <button type="button" class="theme-opt" data-theme-value="auto" aria-label="Auto — follow system" aria-pressed="true" data-help="Auto — follow the system light/dark setting.">
+            <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <defs><clipPath id="themeHalf"><path d="M3 3l14 14H3z"/></clipPath></defs>
+              <circle cx="10" cy="10" r="7.25" fill="#1b222c"/>
+              <circle cx="10" cy="10" r="7.25" fill="#f1f4f8" clip-path="url(#themeHalf)"/>
+              <circle cx="10" cy="10" r="7.25" fill="none" stroke="currentColor" stroke-width="1.4"/>
+            </svg>
+          </button>
+          <button type="button" class="theme-opt" data-theme-value="light" aria-label="Light" aria-pressed="false" data-help="Light theme.">
+            <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <circle cx="10" cy="10" r="3.2" fill="currentColor"/>
+              <g stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M10 2.2v2.1M10 15.7v2.1M2.2 10h2.1M15.7 10h2.1M4.5 4.5l1.5 1.5M14 14l1.5 1.5M15.5 4.5L14 6M6 14l-1.5 1.5"/>
+              </g>
+            </svg>
+          </button>
+          <button type="button" class="theme-opt" data-theme-value="dark" aria-label="Dark" aria-pressed="false" data-help="Dark theme.">
+            <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M16.5 12.6A6.7 6.7 0 0 1 7.4 3.5a6.8 6.8 0 1 0 9.1 9.1Z" fill="currentColor"/>
+            </svg>
+          </button>
+          <button type="button" class="theme-opt" data-theme-value="sepia" aria-label="Sepia custom theme" aria-pressed="false" data-help="Custom sepia theme.">
+            <svg class="theme-icon" width="15" height="15" viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <path d="M3 17l1-4.2L14.2 2.6a1.4 1.4 0 0 1 2 0l1.2 1.2a1.4 1.4 0 0 1 0 2L7.2 16 3 17Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              <path d="M12.8 4l3.2 3.2" stroke="currentColor" stroke-width="1.5"/>
+            </svg>
+          </button>
+        </div>
+      </div>
     </div>
   </div>
+  <nav class="section-nav" id="sectionNav" aria-label="Section navigation">
+    <button type="button" class="nav-arrow" id="sectionPrev" aria-label="Previous section" title="Previous section">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span id="sectionNow" aria-live="polite">Firmware</span>
+    <button type="button" class="nav-arrow" id="sectionNext" aria-label="Next section" title="Next section">
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </nav>
 </header>
 
 <p class="notice" id="browserNotice" hidden></p>
@@ -51,14 +70,10 @@
   <details class="panel" id="flash" open>
     <summary><span class="panel-title help-label" data-help="Bring your own .bin — connect, check, flash, verify.">Firmware</span></summary>
     <div class="panel-body">
-      <div class="mode-row">
-        <button id="connectBtn" class="btn btn-primary" type="button" data-help="Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port."><span class="btn-label">Connect + identify device</span></button>
-        <button id="mockBtn" class="btn" type="button" aria-pressed="false" data-help="Mock test mode: simulates the Feather and the full flash/measure/export flow with no hardware. Files are marked -mock."><span class="btn-label">Mock</span></button>
-        <button class="help" type="button" aria-label="About transport mode" data-help="Connect + identify talks to a real Feather over WebSerial. Mock is a test mode: it simulates everything, no hardware, files marked -mock.">?</button>
-        <span class="pill pill-mock" id="mockNote" hidden>MOCK — simulated, files marked -mock</span>
-      </div>
       <div class="prep" id="connectPrep">
-        <strong>Download mode:</strong> hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port.
+        <span class="prep-text"><strong>Download mode:</strong> hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port.</span>
+        <span class="prep-mock" id="prepMock" hidden><strong>Mock mode:</strong> simulated Feather, no hardware. Files are marked <code>-mock</code>. Press <em>Connect + identify device</em> to add the mock device.</span>
+        <button class="help" type="button" aria-label="About transport mode" data-help="Connect + identify talks to a real Feather over WebSerial. Mock is a test mode: it simulates everything, no hardware, files marked -mock.">?</button>
       </div>
 
       <div class="flash-board">
@@ -68,6 +83,11 @@
             <span class="pill pill-muted" id="devCount">0</span>
           </div>
           <div class="board-body">
+            <div class="connect-row">
+              <button id="connectBtn" class="btn btn-primary" type="button" data-help="Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port."><span class="btn-label">Connect + identify device</span></button>
+              <button id="mockBtn" class="btn" type="button" aria-pressed="false" data-help="Mock test mode: simulates the Feather and the full flash/measure/export flow with no hardware. Files are marked -mock."><span class="btn-label">Mock</span></button>
+              <span class="pill pill-mock" id="mockNote" hidden>MOCK — simulated, files marked -mock</span>
+            </div>
             <div class="table-wrap">
               <table class="devtable">
                 <colgroup><col class="col-use"><col class="col-dev"><col class="col-port"><col class="col-mac"><col class="col-check"><col class="col-x"></colgroup>
@@ -83,7 +103,7 @@
 
         <div class="board-block">
           <div class="board-head">
-            <span class="board-title">Firmware image</span>
+            <span class="board-title">Select Firmware Image</span>
           </div>
           <div class="board-body">
             <div id="dropzone" class="dropzone" aria-label="Firmware image drop area">
@@ -102,16 +122,16 @@
               <div class="wide"><dt>SHA-256</dt><dd><code id="binHash">—</code></dd></div>
             </dl>
             <p class="warn" id="binWarn" hidden></p>
+            <div class="flash-action-pair" role="group" aria-label="Flash actions">
+              <button id="backupBtn" class="btn" type="button" aria-disabled="true" data-help="Connect + identify the Feather first."><span class="btn-label" id="backupLabel">Backup (current full flash image)</span><span class="backup-size" id="backupSize" hidden></span></button>
+              <button id="flashBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Load a valid .bin and connect + identify the Feather first."><span class="btn-label">Flash</span></button>
+            </div>
+            <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled hidden>Cancel</button>
           </div>
         </div>
       </div>
 
       <p class="field-note target-line" id="flashTarget">Target: none — connect a device first.</p>
-      <div class="actions flash-actions">
-        <button id="backupBtn" class="btn" type="button" aria-disabled="true" data-help="Connect + identify the Feather first."><span class="btn-label">Backup full flash (4 MB)</span></button>
-        <button id="flashBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Load a valid .bin and connect + identify the Feather first."><span class="btn-label">Flash</span></button>
-        <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled hidden>Cancel</button>
-      </div>
       <div id="confirmPanel" class="confirm-panel" role="alertdialog" aria-labelledby="confirmTitle" aria-describedby="confirmBody" hidden>
         <strong id="confirmTitle">Confirm</strong>
         <div id="confirmBody"></div>
@@ -137,8 +157,15 @@
         <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
         <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
       </div>
+      <div class="session-record">
+        <h3 class="subsection-title">Record</h3>
+        <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
+        <p class="field-note stack-id">Canonical: <code id="buildIdText">—</code><br>Alias: <code id="buildAliasText">—</code></p>
+        <label class="operator-note"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
+        <p class="field-note field-note-last">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code></p>
+      </div>
       <div class="hardware-stack">
-        <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the custom-controller BOM (BOM-2026-11-28.md). Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
+        <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the owned custom-controller BOM parts (BOM-2026-11-28.md). Deferred candidates are listed in docs/alternatives.md, not here. Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
         <label class="search-row">
           <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <span class="sr-only">Search</span>
@@ -146,13 +173,6 @@
         </label>
         <div class="component-table-wrap"><table class="component-table" aria-label="Build components"><colgroup><col class="col-check"><col class="col-name"><col class="col-model"><col class="col-role"></colgroup><tbody id="buildComponents"></tbody></table></div>
         <p class="selected-line">Selected: <span id="selectedComponents">none</span> <button id="clearComponentsBtn" class="btn btn-small btn-ghost" type="button" hidden>Clear all ×</button></p>
-      </div>
-      <div class="session-record">
-        <h3 class="subsection-title">Record</h3>
-        <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
-        <p class="field-note stack-id">Canonical: <code id="buildIdText">—</code><br>Alias: <code id="buildAliasText">—</code></p>
-        <label class="operator-note"><span>Operator note</span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
-        <p class="field-note">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code></p>
       </div>
     </div>
   </details>
@@ -163,7 +183,7 @@
       <div class="panel-body">
         <div class="monitor-fields">
           <label class="field test-field"><span>Test</span>
-            <select id="m-test">
+            <select id="m-test" aria-label="Test">
               <option value="M-02">M-02 · at-rest null (60 s)</option>
               <option value="M-03">M-03 · gentle breath (~10 s)</option>
             </select>
@@ -171,9 +191,9 @@
           <label class="field"><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="60"></label>
           <label class="field"><span>Tube (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
           <label class="field"><span class="help-label" data-help="Bleed/vent setting recorded for this run. 0 = sealed. Record the valve opening in the units your rig uses; printed-slot dimensions vary by variant.">Vent</span><input id="m-vent" type="number" min="0" value="0"></label>
-          <label class="field"><span class="help-label" data-help="Rate the firmware should deliver, in samples per second. Actual rate is measured from row timestamps; a gap over 10% is flagged so a misconfigured sensor rate cannot hide.">Sample-polling rate (Hz)</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
+          <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Actual rate is measured from row timestamps; a gap over 10% is flagged so a misconfigured sensor rate cannot hide.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
         </div>
-        <p class="rate-helper" id="rateHelper" aria-live="polite">Sampling rate: expected <strong id="rateExpected">80</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
+        <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">80</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
         <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
         <div class="measure-controls">
           <div class="actions measure-actions">
@@ -203,10 +223,15 @@
 
     <div class="side-stack">
       <details class="panel" id="export" open>
-        <summary><span class="panel-title help-label" data-help="One session, one file — the record, not the workbook.">Export</span><span class="panel-tools"><button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy</span></button></span></summary>
+        <summary><span class="panel-title help-label" data-help="One session, one file — the record, not the workbook.">Export</span></summary>
         <div class="panel-body">
           <p class="sr-only" id="exportHint" aria-live="polite"></p>
-          <div class="build-preview" id="exportBuildPreview"></div>
+          <div class="output-wrap export-output">
+            <div class="build-preview" id="exportBuildPreview"></div>
+            <div class="panel-tools output-tools">
+              <button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy</span></button>
+            </div>
+          </div>
           <div class="actions export-actions">
             <span class="split-download">
               <button id="dlCsvBtn" class="btn btn-primary" type="button" aria-disabled="true" data-help="Download session CSV once the prerequisites are met."><span class="btn-label">Download</span></button>
@@ -222,10 +247,16 @@
       </details>
 
       <details class="panel log-panel" id="logPanel" open aria-label="Debugging">
-        <summary><span class="panel-title help-label" data-help="Serial and page diagnostics. Drag the bottom-right corner to resize.">Debugging</span><span class="panel-tools"><button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log"><span class="btn-label">Copy</span></button> <button id="clearLogBtn" class="btn btn-small btn-danger-ghost" type="button">Clear</button></span></summary>
+        <summary><span class="panel-title help-label" data-help="Serial and page diagnostics. Drag the bottom-right corner to resize.">Debugging</span></summary>
         <div class="panel-body">
           <span id="srStatus" class="sr-only" role="status" aria-live="polite"></span>
-          <pre id="log" class="log"></pre>
+          <div class="output-wrap log-output">
+            <pre id="log" class="log"></pre>
+            <div class="panel-tools output-tools">
+              <button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log"><span class="btn-label">Copy</span></button>
+              <button id="clearLogBtn" class="btn btn-small btn-danger-ghost" type="button">Clear</button>
+            </div>
+          </div>
         </div>
       </details>
     </div>

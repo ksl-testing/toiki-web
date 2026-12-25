@@ -1,9 +1,21 @@
-# Future alternatives — not BOM, not wishlist
+# Deferred and alternative parts — not in the build picker
 
-Living evaluation table for components/approaches that could supersede a
-current part in a later generation. Inclusion here is **not** a decision,
-purchase intent, or claim that the part is in the final product. The current
-build picker (`build-components.json`) contains BOM parts only.
+Living record of parts that are **not selectable** in the Hardware build picker.
+The picker (`build-components.json`) lists owned BOM parts only. Inclusion here
+is **not** a decision, purchase intent, or claim that the part is in the final
+product.
+
+## Deferred table
+
+| Part | What it is for | Why deferred | Trigger to revisit |
+|---|---|---|---|
+| LSM6DS3TR-C (Adafruit 4503) | 6-axis IMU (accelerometer + gyroscope) for tilt or orientation sensing in a later phase | Phase-2 part; never bought. Not owned, not in the real BOM, so it must not be selectable as a build component. | A phase-2 tilt/orientation experiment is approved and the part is actually bought and added to the custom-controller BOM; then add it to `build-components.json` with its BOM id. |
+| LSM6DSO32 (Adafruit 4692) | 6-axis IMU (accelerometer + gyroscope) for tilt or orientation sensing in a later phase | Phase-2 part; never bought. Not owned, not in the real BOM, so it must not be selectable as a build component. | Same as LSM6DS3TR-C: a phase-2 tilt experiment is approved and the part is in the BOM. Pick one IMU part, not both, unless two are bought for a comparison. |
+| Sensirion SDP3x (SDP36/37/31/32 differential-pressure/flow family) | Differential-pressure or flow sensing as an alternative breath-data translation method instead of BMP585 absolute pressure | Not owned and not in the BOM. Not bench-tested; no code, wiring, or air-path work. Open questions: differential vs absolute fit, porting/manifold, I2C/code, calibration, moisture handling. | A bench comparison against BMP585 is planned and the part is bought; record source, evaluation depth, and cost before adding it to the BOM. |
+
+## Future alternatives — evaluation table
+
+Candidates that could supersede a current BOM part in a later generation.
 
 | Candidate | Would supersede | Source / how found | Evaluation depth | Decision / blockers | Cost / availability |
 |---|---|---|---|---|---|
@@ -11,9 +23,11 @@ build picker (`build-components.json`) contains BOM parts only.
 
 ## How to add a row
 
-Record: candidate, what it would supersede, source/how found (user research,
-video, community site, datasheet — with link when known), evaluation depth
-(not evaluated / desk-checked / bench-tested), running decision and blockers
-(availability, cost, compatibility/code, overkill, safety), and dated
-cost/availability when actually checked. Move a candidate into the BOM only
-by an explicit build decision; then update `build-components.json`.
+Record: part, what it is for, why it is deferred, and the trigger to revisit.
+When an alternative has been evaluated, also record what it would supersede,
+source/how found (user research, video, community site, datasheet — with link
+when known), evaluation depth (not evaluated / desk-checked / bench-tested),
+running decision and blockers (availability, cost, compatibility/code,
+overkill, safety), and dated cost/availability when actually checked. Move a
+part into the BOM only by an explicit build decision; then update
+`build-components.json`.
