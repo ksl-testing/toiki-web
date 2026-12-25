@@ -1733,8 +1733,9 @@ async function selfTest() {
     state.stops.push({ test: "M-02", verdict: jGate.verdict, verdictReason: jGate.reasons.join("; "), measured: measuredText("M-02", mGate), metrics: mGate, traceFile: "gate-trace.csv", traceRows: [], startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     const gateExport = sessionCsv();
     state.stops.pop();
-    const gr = gateExport.rows.find((r) => r.metric === "stop.verdict_reason");
-    ok("gate FAIL shows FAIL + reason in the export", gateExport.rows.some((r) => r.metric === "stop.verdict" && r.value === "fail") && !!gr && /^rate:/.test(gr.value) && /10% limit/.test(gr.value), gr?.value ? gr.value.slice(0, 60) : `missing (${gateExport.rows.length} rows, ${[...new Set(gateExport.rows.map((r) => r.metric))].slice(0, 6).join(",")})`);
+    const gv = gateExport.rows.find((r) => r.stop === "2" && r.metric === "stop.verdict");
+    const gr = gateExport.rows.find((r) => r.stop === "2" && r.metric === "stop.verdict_reason");
+    ok("gate FAIL shows FAIL + reason in the export", !!gv && gv.value === "fail" && !!gr && /^rate:/.test(gr.value) && /10% limit/.test(gr.value), gr?.value || "missing");
     const pickerRows = [...document.querySelectorAll(".component-row")];
     ok("picker lists the six owned BOM parts only (no 4503/4692/SDP, no accessories)", buildComponents.length === 6 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3;A4;A5;A6" && buildComponents.map((c) => c.part).join("|") === "Adafruit 5483|Adafruit 6413|Adafruit 5880|Adafruit 6573|Adafruit 5625|Adafruit 258" && pickerRows.length === 6 && !/4503|4692|SDP3|Sensirion/i.test(pickerRows.map((r) => r.textContent).join(" ")) && !/knob|cable/i.test(pickerRows.map((r) => r.textContent).join(" ")) && /LSM6DSOW/.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
     ok("panel titles are Firmware/Session/Monitor/Export/Debugging", ["flash", "session", "measure", "export", "logPanel"].map((id) => $(id).querySelector(".panel-title").textContent.trim()).join("/") === "Firmware/Session/Monitor/Export/Debugging");
