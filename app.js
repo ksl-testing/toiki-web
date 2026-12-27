@@ -219,11 +219,9 @@ function selectedFlashMb() {
   return sizes.length ? Math.max(...sizes) : 0;
 }
 function updateBackupLabel() {
+  // The button stays a normal-sized "Backup"; the flash size lives in its help text.
   const label = $("backupLabel");
-  if (label) label.textContent = "Backup (current full flash image)";
-  const size = $("backupSize");
-  const mb = selectedFlashMb();
-  if (size) { size.textContent = mb ? ` · ${mb} MB` : ""; size.hidden = !mb; }
+  if (label) label.textContent = "Backup";
 }
 function fuzzyMatch(query, text) {
   const q = String(query || "").toLowerCase().replace(/\s+/g, "");
@@ -250,10 +248,12 @@ function removeComponent(id) {
 // Below the floor, each field drops to two lines: label, then value.
 const IDENTITY_LABELS = ["Date", "Host", "Port", "Transport", "Endpoint", "Commit", "PlatformIO core", "espressif32 platform"];
 const IDENTITY_VALUES = { Date: 10, Host: 10, Port: 16, Transport: 12, Endpoint: 16, Commit: 7, "PlatformIO core": 6, "espressif32 platform": 6 };
-const RECORD_LABELS = ["Build alias", "Operator note"];
-const RECORD_VALUES = { "Build alias": 18, "Operator note": 16 };
+// Round 5: Operator note moved out of Record into its own Session notes card;
+// Record keeps the Build alias field and the populated lines.
+const RECORD_LABELS = ["Build alias"];
+const RECORD_VALUES = { "Build alias": 18 };
 // Labels that carry an inline (?) help button need room for it in the label set.
-const RECORD_LABEL_EXTRAS = { "Operator note": 26 };
+const RECORD_LABEL_EXTRAS = {};
 const CH_FALLBACK_PX = 7;
 const VALUE_FALLBACK_CH = 16;
 const FIELD_GAP_PX = 8;
@@ -370,6 +370,7 @@ function refreshBuildPreview() {
   line2.textContent = "Components: " + (sel.length ? componentsExportValue() : "none selected");
   preview.append(line, line2);
   updateBackupLabel();
+  updateActionHelpers();
 }
 function restoreSession(saved) {
   if (!saved || typeof saved !== "object") return;
@@ -479,11 +480,11 @@ function updateConnectControl() {
   if (!btn) return;
   const label = btn.querySelector(".btn-label");
   const connecting = state.flash.status === "connecting";
-  const text = connecting ? "Connecting…" : "Connect + identify device";
+  const text = connecting ? "Selecting…" : "Select";
   if (label) label.textContent = text; else btn.textContent = text;
   btn.dataset.help = state.mode === "mock"
     ? "Adds a simulated Feather ESP32-S3 so the full flash, measure and export flow can run without hardware. Files are marked -mock."
-    : "Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port. Use × on a connected device row to release its port.";
+    : "Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click Select and pick its USB serial port. Use × on a connected device row to release its port.";
 }
 function applyMode(mode, { logIt = true } = {}) {
   state.mode = mode === "mock" ? "mock" : "serial";
@@ -529,12 +530,14 @@ function applyMode(mode, { logIt = true } = {}) {
 // App: ESP image magic 0xE9 at 0, no partition table at 0x8000.
 // Unknown/ambiguous defaults to the safe app offset 0x10000 and requires
 // explicit user confirmation before flashing — never silent 0x0.
-const FLASH_SIZE_BYTES = 4 * 1024 * 1024;
+const FLASH_SIZE_BYTES = 4 * 1024 * 1024; // fallback only; the selected board's flash_mb wins
 function validateBin(data, name) {
   const errors = [], warnings = [];
   const n = (name || "").toLowerCase();
+  const flashMb = selectedFlashMb();
+  const limit = flashMb ? flashMb * 1024 * 1024 : FLASH_SIZE_BYTES;
   if (!data || data.length === 0) errors.push("file is empty");
-  if (data && data.length > FLASH_SIZE_BYTES) errors.push(`file is ${data.length} bytes, larger than the 4 MB flash`);
+  if (data && data.length > limit) errors.push(`file is ${data.length} bytes, larger than the ${flashMb ? flashMb + " MB" : "4 MB (default)"} flash`);
   if (data && data.length > 0 && data[0] !== 0xe9) {
     errors.push(`first byte 0x${data[0].toString(16)} is not the ESP image magic 0xE9 — not a flashable ESP32 image (partition-table-only and renamed non-bin files are rejected)`);
   }
@@ -632,7 +635,7 @@ function updateTargetLine() {
     el.querySelector("strong").textContent = `${dev.chip}${dev.mac && dev.mac !== "—" ? " · MAC " + dev.mac : ""} · ${port}`;
     el.classList.remove("is-empty");
   } else {
-    el.textContent = dev ? "Target: device not identified yet — connect + identify it first." : "Target: none — connect a device first.";
+    el.textContent = dev ? "Target: device not identified yet — press Select to identify it." : "Target: none — connect a device first.";
     el.classList.add("is-empty");
   }
 }
@@ -641,15 +644,17 @@ function updateActionHelpers() {
   const dev = activeDevice();
   const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified && dev.loader);
   const busyText = "Busy — wait for the current operation to finish or cancel it.";
-  const connectNeed = state.mode === "mock" ? "Press Connect mock device first." : "Connect + identify the Feather in download mode first.";
+  const connectNeed = state.mode === "mock" ? "Press Select to add the mock device first." : "Put the Feather in download mode, then press Select and pick its USB serial port.";
   updateConnectControl();
   const backup = $("backupBtn");
   const flashMb = selectedFlashMb();
+  const board = selectedComponents().find((c) => Number(c.flash_mb) > 0);
   const imageLabel = flashMb ? `full ${flashMb} MB flash` : "current full flash image";
   if (backup) backup.dataset.help = status !== "idle"
     ? busyText
     : !ready ? `${connectNeed} Backup holds the port for the read and saves the ${imageLabel} plus metadata JSON.`
-    : `Reads the ${imageLabel} and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.`;
+    : flashMb ? `Reads the full ${flashMb} MB flash (${board ? board.name : "selected board"}) and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.`
+    : "Reads the current full flash image (flash size is unknown until a board part is selected) and downloads a .bin backup plus a metadata JSON. Read-only — nothing is written to the device.";
   const flash = $("flashBtn");
   if (flash) {
     const offset = Number($("binOffset")?.value || 0).toString(16);
@@ -782,7 +787,7 @@ async function releaseTransportKeepDevice(d) {
 function sharedDeviceText() {
   const d = activeDevice();
   if (!d) return "Shared device: none connected — Start will ask for a port and keep it as the shared device.";
-  return `Shared device: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""} · ${d.kind === "mock" ? "MOCK" : (d.portLabel || "USB serial")}${d.needsIdentify ? " · reconnect + identify before flash/backup" : ""}. Use × in Connected devices to disconnect and release the port.`;
+  return `Shared device: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""} · ${d.kind === "mock" ? "MOCK" : (d.portLabel || "USB serial")}${d.needsIdentify ? " · reconnect + identify before flash/backup" : ""}. Use × in the Device card to disconnect and release the port.`;
 }
 async function cleanupSerial() {
   for (const d of [...state.devices]) await disconnectDevice(d.id, { logIt: false });
@@ -938,7 +943,7 @@ async function realFlash() {
   const dev = activeDevice();
   const loader = dev?.loader;
   const transport = dev?.transport;
-  if (!dev || dev.kind !== "real" || !loader || !transport || !dev.identified) throw new Error("Not identified — press Connect + identify first, chip must populate.");
+  if (!dev || dev.kind !== "real" || !loader || !transport || !dev.identified) throw new Error("Not identified — press Select first, chip must populate.");
   await loader.writeFlash({
     fileArray: [{ data: state.bin.data, address: Number($("binOffset").value) }],
     flashSize: "keep",
@@ -1039,7 +1044,7 @@ async function backupFlash() {
     return;
   }
   const dev = activeDevice();
-  if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: connect + identify a real device first (chip must populate), then backup."); setFlashStatus("Backup needs a connected + identified device.", "bad"); return; }
+  if (!dev || dev.kind !== "real" || !dev.identified || !dev.loader) { log("ERROR: press Select and identify a real device first (chip must populate), then backup."); setFlashStatus("Backup needs a connected + identified device.", "bad"); return; }
   const loader = dev.loader;
   try {
     state.flash.op = "backup";
@@ -1775,11 +1780,11 @@ async function selfTest() {
     ok("selected parts show as clearable chips; × removes only that part and titles show manufacturer + SKU", chipX && chipEls().length === 2 && afterRemove === "A1;A3" && hardwareBuildId() === "HW-5483+5880" && /Adafruit/.test(chipTitles) && /SKU 6413/.test(chipTitles) && chipShapeOk && !$("clearComponentsBtn").hidden, `chips ${chipBefore} → ${afterRemove} / ${chipTitles}`);
     setSelectedComponents(["A1", "A2", "A3"]); refreshBuildPreview();
     ok("chips stay below the picker and keep search + checkboxes", $("selectedComponents").closest(".hardware-stack") === document.querySelector(".hardware-stack") && $("selectedComponents").closest(".selected-line")?.previousElementSibling === document.querySelector(".component-table-wrap") && !!$("componentFilter") && document.querySelectorAll('input[name="hw-component"]').length === 6 && chipEls().length === 3, `${chipEls().length} chips`);
-    ok("backup size follows the selected hardware entry (4 MB)", $("backupLabel").textContent === "Backup (current full flash image)" && !$("backupSize").hidden && /4 MB/.test($("backupSize").textContent) && /4 MB/.test($("backupBtn").textContent), $("backupBtn").textContent.trim());
+    ok("Backup button is normal-sized and carries no hardcoded 4 MB; the flash size sits in its underlined help", $("backupLabel").textContent === "Backup" && !/MB/.test($("backupBtn").textContent) && $("backupBtn").classList.contains("btn") && /4 MB/.test($("backupBtn").dataset.help) && /ESP32-S3 TFT Feather/.test($("backupBtn").dataset.help), $("backupBtn").dataset.help);
     setSelectedComponents([]); refreshBuildPreview();
-    ok("backup label invents no size without hardware", $("backupLabel").textContent === "Backup (current full flash image)" && $("backupSize").hidden && !/MB/.test($("backupBtn").textContent), $("backupBtn").textContent.trim());
+    ok("backup help invents no size without hardware", $("backupLabel").textContent === "Backup" && !/MB/.test($("backupBtn").textContent) && !/\d+ MB/.test($("backupBtn").dataset.help), $("backupBtn").dataset.help);
     setSelectedComponents(["A1", "A2", "A3"]); refreshBuildPreview();
-    ok("Backup + Flash are a grouped pair inside Select Firmware Image", !!$("backupBtn").closest(".flash-action-pair") && $("flashBtn").closest(".flash-action-pair") === $("backupBtn").closest(".flash-action-pair") && $("backupBtn").closest(".board-block") === $("dropzone").closest(".board-block") && $("dropzone").closest(".board-block").querySelector(".board-title").textContent === "Select Firmware Image");
+    ok("Backup/Flash and Select/Mock are normal-sized buttons inside their cards; the target box is embedded in the Firmware card", !$("backupBtn").closest(".flash-action-pair") && !$("flashBtn").closest(".flash-action-pair") && $("backupBtn").closest(".actions") === $("flashBtn").closest(".actions") && $("backupBtn").closest(".board-block") === $("dropzone").closest(".board-block") && $("flashTarget").closest(".board-block") === $("dropzone").closest(".board-block") && $("dropzone").closest(".board-block").querySelector(".board-title").textContent === "Firmware" && $("flashTarget").textContent.trim() === "Target: none — connect a device first." && ["backupBtn", "flashBtn", "connectBtn", "mockBtn"].every((id) => $(id).classList.contains("btn") && !$(id).closest(".flash-action-pair")), `target: ${$("flashTarget").textContent.trim()}`);
     computeSessionId();
     await mockFlash();
     ok("mock flash completes", true);
@@ -1807,7 +1812,7 @@ async function selfTest() {
     ok("empty Commit/PlatformIO/platform are marked unreported, not hidden", identity().commit === "unreported" && identity().pio === "unreported" && identity().platform === "unreported" && ["commit", "pio", "platform", "fw_version"].every((f) => identity().unreported_fields.includes(f)) && /commit/.test($("unreportedNote").dataset.help || "") && /pio/.test($("unreportedNote").dataset.help || "") && /platform/.test($("unreportedNote").dataset.help || ""), identity().unreported);
     const warnProbe = document.createElement("span"); warnProbe.style.color = "var(--warn)"; document.body.appendChild(warnProbe);
     const warnColor = getComputedStyle(warnProbe).color; warnProbe.remove();
-    ok("unreported flag is an amber warning control beside the Record heading, not a note under it", $("unreportedNote").tagName === "BUTTON" && $("unreportedNote").classList.contains("warn-help") && $("unreportedNote").closest("h3")?.textContent.includes("Record") && $("unreportedNote").closest(".session-record") === $("recordFields") && !!$("unreportedNote").querySelector("svg") && getComputedStyle($("unreportedNote")).color === warnColor && !document.querySelector(".unreported-note") && !$("unreportedNote").closest(".operator-note") && !actionDisabled($("dlCsvBtn")) === true, `icon color ${getComputedStyle($("unreportedNote")).color} = ${warnColor}, export allowed`);
+    ok("unreported flag is an amber warning control beside the Record heading, not a note under it", $("unreportedNote").tagName === "BUTTON" && $("unreportedNote").classList.contains("warn-help") && $("unreportedNote").closest("h3")?.textContent.includes("Record") && $("unreportedNote").closest(".area-record") === $("recordFields").closest(".area-record") && !!$("unreportedNote").querySelector("svg") && getComputedStyle($("unreportedNote")).color === warnColor && !document.querySelector(".unreported-note") && !$("unreportedNote").closest(".operator-note") && !actionDisabled($("dlCsvBtn")) === true, `icon color ${getComputedStyle($("unreportedNote")).color} = ${warnColor}, export allowed`);
     $("s-commit").value = "abc1234"; $("s-pio").value = "6.2.0"; $("s-platform").value = "9.0.0";
     refreshExportState();
     const { text, rows } = sessionCsv();
@@ -1866,18 +1871,40 @@ async function selfTest() {
     ok("gate FAIL shows FAIL + reason in the export", !!gv && gv.value === "fail" && !!gr && /^rate:/.test(gr.value) && /10% limit/.test(gr.value), gr?.value || "missing");
     const pickerRows = [...document.querySelectorAll(".component-row")];
     ok("picker lists the six owned BOM parts only (no 4503/4692/SDP, no accessories)", buildComponents.length === 6 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3;A4;A5;A6" && buildComponents.map((c) => c.part).join("|") === "Adafruit 5483|Adafruit 6413|Adafruit 5880|Adafruit 6573|Adafruit 5625|Adafruit 258" && pickerRows.length === 6 && !/4503|4692|SDP3|Sensirion/i.test(pickerRows.map((r) => r.textContent).join(" ")) && !/knob|cable/i.test(pickerRows.map((r) => r.textContent).join(" ")) && /LSM6DSOW/.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
-    ok("panel titles are Firmware/Session/Monitor/Export/Debugging", ["flash", "session", "measure", "export", "logPanel"].map((id) => $(id).querySelector(".panel-title").textContent.trim()).join("/") === "Firmware/Session/Monitor/Export/Debugging");
-    ok("Connect + Mock are embedded in Connected devices; no separate Mode row", $("connectBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && $("mockBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && !document.querySelector(".mode-row") && !!$("connectPrep").querySelector(".help") && $("connectBtn").textContent.trim() === "Connect + identify device");
-    ok("Session group order is Hardware build, Identity, Record with named areas", [...$("sessionGrid").children].map((d) => d.className.split(" ")[0]).join("/") === "hardware-stack/session-fields/session-record" && $("sessionGrid").children[0].classList.contains("area-hardware") && $("sessionGrid").children[1].classList.contains("area-identity") && $("sessionGrid").children[2].classList.contains("area-record") && ["hardware", "identity", "record"].every((a) => getComputedStyle($("sessionGrid")).gridTemplateAreas.includes(a)), getComputedStyle($("sessionGrid")).gridTemplateAreas);
-    ok("Firmware group is helper strip on top, then image (1), devices (2), download mode info (3)", (() => {
+    ok("major section headings are Device/Session/Data; Device cards are Firmware/Device/Setup Help", ["flash", "session", "data"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/") === "Device/Session/Data" && [...document.querySelectorAll("#firmwareGrid .board-title")].map((e) => e.textContent.trim()).join("/") === "Firmware/Device/Setup Help" && ["measure", "export", "logPanel"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/") === "Monitor/Export/Debugging", ["flash", "session", "data"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/"));
+    ok("Select and Mock are normal buttons in the Device card; no separate Mode row", $("connectBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && $("mockBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && !document.querySelector(".mode-row") && !!$("connectPrep").querySelector(".help") && $("connectBtn").textContent.trim() === "Select" && $("mockBtn").textContent.trim() === "Mock" && $("connectBtn").classList.contains("btn"));
+    const fCols = getComputedStyle($("firmwareGrid")).gridTemplateColumns.split(" ").map(parseFloat);
+    ok("Setup Help is the widest of the three Device cards and starts with the Download mode line", $("firmwareGrid").querySelector(".area-info .board-title").textContent.trim() === "Setup Help" && (fCols.length !== 3 || (fCols[2] > fCols[1] && fCols[1] > fCols[0])) && /^Download mode:/.test($("firmwareGrid").querySelector(".area-info .mode-info-text").textContent.trim()) && /To update the device's image/.test($("firmwareGrid").querySelector(".area-info").textContent) && /Select/.test($("firmwareGrid").querySelector(".area-info").textContent), `cols ${fCols.join("/")}`);
+    ok("Session cards are Hardware build, Identity, Record and Session notes in one grid", [...$("sessionGrid").children].map((d) => ["area-hardware", "area-identity", "area-record", "area-notes"].find((a) => d.classList.contains(a))).join("/") === "area-hardware/area-identity/area-record/area-notes" && ["hardware", "identity", "record", "notes"].every((a) => getComputedStyle($("sessionGrid")).gridTemplateAreas.includes(a)), getComputedStyle($("sessionGrid")).gridTemplateAreas);
+    const recLines = [...$("recordFields").querySelectorAll(".record-line")];
+    ok("Record puts each populated field on its own line; operator note lives in Session notes", recLines.length === 7 && ["Canonical:", "Alias:", "Session id:", "File:", "JSON:", "Transport:", "Endpoint:"].every((t, i) => recLines[i].textContent.trim().startsWith(t)) && $("s-note").closest(".area-notes") && !$("recordFields").contains($("s-note")) && /Endpoint:/.test($("recordFields").querySelector(".record-populated")?.lastElementChild.textContent || ""), `${recLines.length} lines`);
+    ok("Firmware group is helper strip on top, then Firmware (1), Device (2), Setup Help (3)", (() => {
       const g = $("firmwareGrid"); const kids = [...g.children];
       const areas = getComputedStyle(g).gridTemplateAreas;
-      return $("flash").compareDocumentPosition($("session")) & Node.DOCUMENT_POSITION_FOLLOWING && $("connectPrep").closest(".group-firmware") === g.closest(".group-firmware") && !g.contains($("connectPrep")) && kids.length === 3 && kids[0].classList.contains("area-image") && kids[1].classList.contains("area-devices") && kids[2].classList.contains("area-info") && ($("dropzone").compareDocumentPosition($("connectBtn")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && /Hold/.test(kids[2].textContent) && !!kids[2].querySelector("kbd") && ["image", "devices", "info"].every((a) => areas.includes(a));
+      return $("flash").compareDocumentPosition($("session")) & Node.DOCUMENT_POSITION_FOLLOWING && $("connectPrep").closest(".group-firmware") === g.closest(".group-firmware") && !g.contains($("connectPrep")) && kids.length === 3 && kids[0].classList.contains("area-image") && kids[1].classList.contains("area-devices") && kids[2].classList.contains("area-info") && ($("dropzone").compareDocumentPosition($("connectBtn")) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && /Download mode:/.test(kids[2].textContent) && !!kids[2].querySelector("kbd") && ["image", "devices", "help"].every((a) => areas.includes(a));
     })(), getComputedStyle($("firmwareGrid")).gridTemplateAreas);
     ok("Data group order is Monitor, Export, Debugging in one grid with named areas", [...$("dataGrid").children].map((d) => d.id).join("/") === "measure/export/logPanel" && ["monitor", "export", "debug"].every((a) => getComputedStyle($("dataGrid")).gridTemplateAreas.includes(a)) && !document.querySelector(".bottom-grid, .side-stack"), getComputedStyle($("dataGrid")).gridTemplateAreas);
-    ok("groups use CSS Grid areas + container queries, no framework", cssHasRule(/@container firmware/) && cssHasRule(/@container session/) && cssHasRule(/@container data/) && cssHasRule(/grid-template-areas/), "firmware/session/data containers");
+    const dataSums = ["measure", "export", "logPanel"].map((id) => $(id).querySelector(":scope > summary"));
+    const dataBodies = ["measure", "export", "logPanel"].map((id) => $(id).querySelector(":scope > .panel-body"));
+    ok("Data cards share one header height and body padding", dataSums.every((s) => Math.abs(s.getBoundingClientRect().height - dataSums[0].getBoundingClientRect().height) <= 1) && dataBodies.every((b) => getComputedStyle(b).padding === getComputedStyle(dataBodies[0]).padding), `header ${dataSums.map((s) => Math.round(s.getBoundingClientRect().height)).join("/")}px`);
+    const mediaRuleSelectors = (cond) => {
+      const sels = [];
+      for (const ss of document.styleSheets) {
+        try {
+          for (const r of ss.cssRules) {
+            if (r.type === CSSRule.MEDIA_RULE && r.conditionText.replace(/\s+/g, " ") === cond) {
+              for (const x of r.cssRules) if (x.selectorText) x.selectorText.split(",").forEach((s) => sels.push(s.trim()));
+            }
+          }
+        } catch (_) {}
+      }
+      return sels;
+    };
+    const wideSel = mediaRuleSelectors("(max-width: 1199px)"), narrowSel = mediaRuleSelectors("(max-width: 699px)");
+    const hasContainerRule = [...document.styleSheets].some((ss) => { try { return [...ss.cssRules].some((r) => /@container/.test(r.cssText)); } catch (_) { return false; } });
+    ok("all three groups collapse at the same page-width triggers (no per-group container queries)", [".firmware-grid", ".session-grid", ".data-grid"].every((s) => wideSel.includes(s) && narrowSel.includes(s)) && cssHasRule(/grid-template-areas/) && !hasContainerRule, `1199: ${wideSel.filter((s) => /grid$/.test(s)).join(" ")} | 699: ${narrowSel.filter((s) => /grid$/.test(s)).join(" ")}`);
     ok("cancel hidden until flashing", $("cancelFlashBtn").hidden);
-    ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 5);
+    ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 6);
     ok("Monitor notes moved into a (?) helper", !$("measure").querySelector("details.field-note") && /Re-zero/.test($("measureNotesHelp").dataset.help || ""));
     ok("monitor fields use min-content labels with padding (Data Rate)", ["Duration (s)", "Tube (mm)", "Vent", "Data Rate"].every((t) => [...document.querySelectorAll("#measure .monitor-fields .field > span")].some((s) => s.textContent.trim() === t)) && !/Sample-polling rate/.test($("measure").textContent) && [...document.querySelectorAll("#measure .monitor-fields .field")].every((f) => getComputedStyle(f).display === "grid" && getComputedStyle(f).gridTemplateColumns.split(" ").length === 2));
     const mfNoOverlap = [...document.querySelectorAll("#measure .monitor-fields .field")].every((f) => {
@@ -2056,7 +2083,7 @@ function init() {
     setFlashState("idle");
     const d = activeDevice();
     if (ok && d) setFlashStatus(`Connected: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""}${d.kind === "mock" ? " (mock)" : " · " + (d.portLabel || "USB serial")}.`, "ok");
-    else if (!ok) { log("Connect failed — see log above."); setFlashStatus("Connect failed. See the log for the reason, fix it, then press Connect again.", "bad"); }
+    else if (!ok) { log("Connect failed — see log above."); setFlashStatus("Connect failed. See the log for the reason, fix it, then press Select again.", "bad"); }
   });
   $("binOffset").addEventListener("change", refreshFlashControls);
   $("flashBtn").addEventListener("click", () => { if (actionDisabled($("flashBtn"))) return; flashBin(); });
@@ -2134,7 +2161,7 @@ function initTheme() {
 function initSectionNav() {
   const nav = $("sectionNav");
   if (!nav) return;
-  const items = [["flash", "Firmware"], ["session", "Session"], ["measure", "Monitor"], ["export", "Export"], ["logPanel", "Debugging"]];
+  const items = [["flash", "Device"], ["session", "Session"], ["data", "Data"]];
   let idx = 0;
   const label = (i) => { const el = $("sectionNow"); if (el) el.textContent = items[i][1]; };
   const go = (i) => {
