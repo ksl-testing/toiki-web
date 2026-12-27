@@ -139,13 +139,18 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
 /* Cards and one-page grid */
 .cards { display: grid; gap: var(--s-3); min-width: 0; }
-/* One set of page-width triggers for all three groups so every section feels unified:
-   3 columns at 1200 px and wider; at 700-1199 px card 1 is a full-width row and cards
-   2 + 3 sit side by side; below 700 px all cards are rows. No per-group container queries. */
-.group-grid { display: grid; gap: var(--s-5); align-items: stretch; min-width: 0; }
-.firmware-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.55fr); grid-template-areas: "image devices help"; }
-.session-grid { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.1fr) minmax(0, 1fr); grid-template-areas: "hardware identity record" "notes notes notes"; }
-.data-grid { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "monitor export debug"; }
+/* One shared column template for all three groups, so every section lines up on
+   the same vertical column edges. 3 columns at 900 px and wider (half screen);
+   at 700-899 px a 1-then-2 layout keeps cards 1 + 2 in a row and card 3
+   (Setup Help / Record / Debugging) on its own full-width row; below 700 px all
+   cards are rows. No per-group container queries. */
+.group-grid {
+  display: grid; gap: var(--s-5); align-items: stretch; min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+}
+.firmware-grid { grid-template-areas: "image devices help"; }
+.session-grid { grid-template-areas: "hardware identity record" "notes notes notes"; }
+.data-grid { grid-template-areas: "monitor export debug"; }
 .area-image { grid-area: image; }
 .area-devices { grid-area: devices; }
 .area-info { grid-area: help; }
@@ -156,15 +161,17 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 .area-monitor { grid-area: monitor; }
 .area-export { grid-area: export; }
 .area-debug { grid-area: debug; }
-@media (max-width: 1199px) {
-  .firmware-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); grid-template-areas: "image image" "devices help"; }
-  .session-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "hardware hardware" "identity record" "notes notes"; }
-  .data-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "monitor monitor" "export debug"; }
+@media (max-width: 899px) {
+  .group-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
+  .firmware-grid { grid-template-areas: "image devices" "help help"; }
+  .session-grid { grid-template-areas: "hardware identity" "record record" "notes notes"; }
+  .data-grid { grid-template-areas: "monitor export" "debug debug"; }
 }
 @media (max-width: 699px) {
-  .firmware-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "image" "devices" "help"; }
-  .session-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hardware" "identity" "record" "notes"; }
-  .data-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "monitor" "export" "debug"; }
+  .group-grid { grid-template-columns: minmax(0, 1fr); }
+  .firmware-grid { grid-template-areas: "image" "devices" "help"; }
+  .session-grid { grid-template-areas: "hardware" "identity" "record" "notes"; }
+  .data-grid { grid-template-areas: "monitor" "export" "debug"; }
 }
 
 .panel {
@@ -408,8 +415,10 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .session-fields.is-stacked label > span { white-space: normal; padding-right: 0; }
 .session-fields label { display: contents; font-size: var(--fs-sm); color: var(--muted); }
 .session-fields label > span {
+  display: inline-flex; align-items: center; gap: 4px;
   white-space: nowrap; padding-right: var(--s-2); font-size: var(--fs-sm); color: var(--muted);
 }
+.session-fields label > span .help { width: 16px; height: 16px; }
 .board-body.session-fields input, .board-body.session-fields select, .board-body.session-record input { padding: 3px 6px; height: 26px; }
 .session-fields input[readonly] { opacity: .75; cursor: default; }
 .subsection-title {
@@ -449,24 +458,32 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 #componentFilter { height: 26px; padding: 2px 6px; font-size: var(--fs-sm); }
 #componentFilter::placeholder { color: var(--muted); }
 
-/* Hardware table: fixed max-height from the box space (5 rows), visible scrollbar
-   when not all entries fit; focusable so keyboard can scroll it, names in full. */
+/* Hardware table: fixed max-height from the box space (5 single-line rows at wide
+   widths), a full-width accent scrollbar when not all entries fit, and focusable
+   rows so keyboard can scroll it. The table uses fixed shared columns (check,
+   name, model) so it never scrolls sideways inside the narrow 3-column cards;
+   name and model wrap onto a second line when the column is too narrow. The
+   role column is hidden; role text stays searchable and in the row data. */
 .component-table-wrap {
   max-height: 132px; overflow-x: auto; overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-md);
-  scrollbar-width: thin; scrollbar-color: var(--accent-dim) var(--surface2);
+  scrollbar-width: auto; scrollbar-color: var(--accent) var(--surface2);
 }
-.component-table-wrap::-webkit-scrollbar { width: 8px; height: 8px; }
-.component-table-wrap::-webkit-scrollbar-track { background: var(--surface2); }
-.component-table-wrap::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 4px; }
+.component-table-wrap::-webkit-scrollbar { width: 12px; height: 12px; }
+.component-table-wrap::-webkit-scrollbar-track { background: var(--surface2); border-left: 1px solid var(--border); }
+.component-table-wrap::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 6px; border: 2px solid var(--surface2); }
 .component-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.component-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-md); }
-.component-table col.col-check { width: 26px; }
-.component-table col.col-name { width: calc(var(--hw-name-ch, 22) * 1ch + 16px); }
-.component-table col.col-model { width: calc(var(--hw-model-ch, 14) * 1ch + 16px); }
-.component-table col.col-role { width: 66px; }
+.component-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: var(--fs-md); }
+.component-table col.col-check { width: 24px; }
+.component-table col.col-name { width: auto; }
+.component-table col.col-model { width: 38%; }
+.component-table col.col-role { width: 0; }
+.component-role { display: none; }
 .component-row { cursor: pointer; }
-.component-row td { padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+.component-row td {
+  padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: middle;
+  white-space: normal; overflow-wrap: anywhere;
+}
 .component-row:last-child td { border-bottom: 0; }
 .component-row:hover { background: var(--surface2); }
 .component-row.selected { background: var(--drag-bg); box-shadow: inset 3px 0 0 var(--accent); }
@@ -479,7 +496,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .component-phase { color: var(--muted); font-size: var(--fs-xs); }
 .selected-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); margin: 0; }
 .selected-label { color: var(--muted); }
-.build-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
+.build-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; flex: 1 1 200px; }
 .build-chip {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px;
   border: 1px solid var(--accent-dim); border-radius: var(--radius-pill);
@@ -502,9 +519,15 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
    padding, left edge and row spacing. */
 .data-grid .panel > summary { min-height: 32px; }
 
-/* Monitor: label + value rows on one grid (Test spans the full row, then two
-   columns of numeric fields) so labels, inputs and the chart share one left edge. */
-.monitor-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-2) var(--s-4); align-items: center; }
+/* Monitor: label + value rows on one grid so labels, inputs and the chart share
+   one left edge. One field per line when the Monitor card is narrow (3-column
+   layout below 1200 px and the interim/1-column layouts); two columns at
+   1200 px and wider, where Test spans the full row. */
+.monitor-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2) var(--s-4); align-items: center; }
+@media (min-width: 1200px) {
+  .monitor-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .monitor-fields .test-field { grid-column: 1 / -1; }
+}
 .monitor-fields .field {
   display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: var(--s-4);
   align-items: center; min-width: 0; font-size: var(--fs-sm); color: var(--muted);
@@ -554,14 +577,6 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .foot p { margin: 0; }
 
 /* Responsive */
-@media (max-width: 699px) {
-  .monitor-fields { grid-template-columns: minmax(0, 1fr); }
-  .monitor-fields .test-field { grid-column: auto; }
-}
-@media (max-width: 1150px) {
-  .component-table col.col-role { width: 0; }
-  .component-role { display: none; }
-}
 /* Connected-devices table becomes stacked cards whenever the Device card can be
    narrow (interim 2-column row and 1-column layouts). */
 @media (max-width: 1199px) {

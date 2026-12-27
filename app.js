@@ -10,9 +10,9 @@ const SCHEMA_VERSION = 3;
 const TEST_VERSIONS = { "M-02": "M-02 v1", "M-03": "M-03 v1" };
 const TRANSPORTS = ["USB serial", "BLE MIDI", "Wi-Fi LAN RTP", "Mock"];
 const ENDPOINT_META = {
-  "USB serial": { placeholder: "e.g. /dev/cu.usbmodem… or USB 303a:1001", help: "Serial port for USB serial. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
-  "BLE MIDI": { placeholder: "BLE device name or address", help: "BLE device name or address the firmware sends MIDI from. Empty is recorded as unreported." },
-  "Wi-Fi LAN RTP": { placeholder: "host:port (e.g. 192.168.1.20:5000)", help: "Wi-Fi LAN RTP receiver address as host:port. Empty is recorded as unreported." },
+  "USB serial": { placeholder: "/dev/cu.usbmodem", help: "Endpoint for USB serial, for example /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
+  "BLE MIDI": { placeholder: "BLE name or address", help: "BLE device name or address the firmware sends MIDI from (for example Toiki-01). Empty is recorded as unreported." },
+  "Wi-Fi LAN RTP": { placeholder: "host:port", help: "Wi-Fi LAN RTP receiver address as host:port (for example 192.168.1.20:5000). Empty is recorded as unreported." },
   "Mock": { placeholder: "mock", help: "Mock transport always uses endpoint mock and never talks to hardware." },
 };
 const LEGACY_BUILD_MAP = {
@@ -149,6 +149,7 @@ function syncTransportUi() {
   const meta = ENDPOINT_META[tr] || ENDPOINT_META["USB serial"];
   ep.placeholder = meta.placeholder;
   ep.dataset.help = meta.help;
+  const epHelp = $("endpointHelp"); if (epHelp) epHelp.dataset.help = meta.help;
   ep.readOnly = tr === "Mock";
   if (tr === "Mock") ep.value = "mock";
   else if (ep.value === "mock") ep.value = "";
@@ -300,12 +301,6 @@ function renderBuildPicker() {
   const box = $("buildComponents");
   if (!box) return;
   const prev = new Set(componentCheckboxes().filter((c) => c.checked).map((c) => c.value));
-  const longest = (fn) => Math.max(0, ...buildComponents.map((c) => String(fn(c) || "").length));
-  const table = box.closest(".component-table");
-  if (table) {
-    table.style.setProperty("--hw-name-ch", String(longest((c) => c.name) + 2));
-    table.style.setProperty("--hw-model-ch", String(longest((c) => c.part || c.component_id) + 2));
-  }
   box.textContent = "";
   for (const c of sortedComponents(buildComponents)) {
     const tr = document.createElement("tr");
@@ -1873,8 +1868,18 @@ async function selfTest() {
     ok("picker lists the six owned BOM parts only (no 4503/4692/SDP, no accessories)", buildComponents.length === 6 && buildComponents.map((c) => c.component_id).join(";") === "A1;A2;A3;A4;A5;A6" && buildComponents.map((c) => c.part).join("|") === "Adafruit 5483|Adafruit 6413|Adafruit 5880|Adafruit 6573|Adafruit 5625|Adafruit 258" && pickerRows.length === 6 && !/4503|4692|SDP3|Sensirion/i.test(pickerRows.map((r) => r.textContent).join(" ")) && !/knob|cable/i.test(pickerRows.map((r) => r.textContent).join(" ")) && /LSM6DSOW/.test(pickerRows.map((r) => r.textContent).join(" ")), buildComponents.map((c) => c.component_id).join(";"));
     ok("major section headings are Device/Session/Data; Device cards are Firmware/Device/Setup Help", ["flash", "session", "data"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/") === "Device/Session/Data" && [...document.querySelectorAll("#firmwareGrid .board-title")].map((e) => e.textContent.trim()).join("/") === "Firmware/Device/Setup Help" && ["measure", "export", "logPanel"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/") === "Monitor/Export/Debugging", ["flash", "session", "data"].map((id) => $(id).querySelector(":scope > summary .panel-title").textContent.trim()).join("/"));
     ok("Select and Mock are normal buttons in the Device card; no separate Mode row", $("connectBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && $("mockBtn").closest(".board-block") === $("devEmpty").closest(".board-block") && !document.querySelector(".mode-row") && !!$("connectPrep").querySelector(".help") && $("connectBtn").textContent.trim() === "Select" && $("mockBtn").textContent.trim() === "Mock" && $("connectBtn").classList.contains("btn"));
-    const fCols = getComputedStyle($("firmwareGrid")).gridTemplateColumns.split(" ").map(parseFloat);
-    ok("Setup Help is the widest of the three Device cards and starts with the Download mode line", $("firmwareGrid").querySelector(".area-info .board-title").textContent.trim() === "Setup Help" && (fCols.length !== 3 || (fCols[2] > fCols[1] && fCols[1] > fCols[0])) && /^Download mode:/.test($("firmwareGrid").querySelector(".area-info .mode-info-text").textContent.trim()) && /To update the device's image/.test($("firmwareGrid").querySelector(".area-info").textContent) && /Select/.test($("firmwareGrid").querySelector(".area-info").textContent), `cols ${fCols.join("/")}`);
+    const gridIds = ["firmwareGrid", "sessionGrid", "dataGrid"];
+    const gridCols = gridIds.map((id) => getComputedStyle($(id)).gridTemplateColumns);
+    const gridSel = { firmwareGrid: [".area-image", ".area-devices", ".area-info"], sessionGrid: [".area-hardware", ".area-identity", ".area-record"], dataGrid: [".area-monitor", ".area-export", ".area-debug"] };
+    const colRects = (i) => gridIds.map((id) => { const r = $(id).querySelector(gridSel[id][i]).getBoundingClientRect(); return { l: +r.left.toFixed(1), w: +r.width.toFixed(1) }; });
+    const cols3 = [0, 1, 2].map(colRects);
+    const trackN = gridCols[0].split(" ").length;
+    const sharedRule = (() => { for (const ss of document.styleSheets) { try { for (const r of ss.cssRules) if (r.selectorText === ".group-grid" && /1\.2fr/.test(r.style.gridTemplateColumns || "")) return true; } catch (_) {} } return false; })();
+    const sharedTracks = sharedRule && gridCols.every((s) => s === gridCols[0]);
+    const sameEdges = cols3.every((c) => c.every((r) => Math.abs(r.l - c[0].l) <= 0.6 && Math.abs(r.w - c[0].w) <= 0.6));
+    const threeUpOk = innerWidth < 900 || (trackN === 3 && sameEdges && cols3[1][0].w > cols3[0][0].w && Math.abs(cols3[0][0].w - cols3[2][0].w) <= 0.6);
+    ok("all three sections share one column template and line up on the same vertical column edges (3 columns at 900 px)", sharedTracks && threeUpOk, `${innerWidth}px: ${gridCols[0]} | left ${cols3[0].map((r) => Math.round(r.l)).join("/")} | widths ${cols3.map((c) => c.map((r) => Math.round(r.w)).join("+")).join(" | ")}`);
+    ok("Setup Help starts with the Download mode line and names Select", $("firmwareGrid").querySelector(".area-info .board-title").textContent.trim() === "Setup Help" && /^Download mode:/.test($("firmwareGrid").querySelector(".area-info .mode-info-text").textContent.trim()) && /To update the device's image/.test($("firmwareGrid").querySelector(".area-info").textContent) && /Select/.test($("firmwareGrid").querySelector(".area-info").textContent));
     ok("Session cards are Hardware build, Identity, Record and Session notes in one grid", [...$("sessionGrid").children].map((d) => ["area-hardware", "area-identity", "area-record", "area-notes"].find((a) => d.classList.contains(a))).join("/") === "area-hardware/area-identity/area-record/area-notes" && ["hardware", "identity", "record", "notes"].every((a) => getComputedStyle($("sessionGrid")).gridTemplateAreas.includes(a)), getComputedStyle($("sessionGrid")).gridTemplateAreas);
     const recLines = [...$("recordFields").querySelectorAll(".record-line")];
     ok("Record puts each populated field on its own line; operator note lives in Session notes", recLines.length === 7 && ["Canonical:", "Alias:", "Session id:", "File:", "JSON:", "Transport:", "Endpoint:"].every((t, i) => recLines[i].textContent.trim().startsWith(t)) && $("s-note").closest(".area-notes") && !$("recordFields").contains($("s-note")) && /Endpoint:/.test($("recordFields").querySelector(".record-populated")?.lastElementChild.textContent || ""), `${recLines.length} lines`);
@@ -1900,9 +1905,22 @@ async function selfTest() {
       }
       return sels;
     };
-    const wideSel = mediaRuleSelectors("(max-width: 1199px)"), narrowSel = mediaRuleSelectors("(max-width: 699px)");
+    const mediaCss = (cond) => {
+      let s = "";
+      for (const ss of document.styleSheets) {
+        try {
+          for (const r of ss.cssRules) {
+            if (r.type === CSSRule.MEDIA_RULE && r.conditionText.replace(/\s+/g, " ") === cond) s += r.cssText + "\n";
+          }
+        } catch (_) {}
+      }
+      return s;
+    };
+    const wideSel = mediaRuleSelectors("(max-width: 899px)"), narrowSel = mediaRuleSelectors("(max-width: 699px)");
+    const wideCss = mediaCss("(max-width: 899px)");
+    const interimOk = /image devices/.test(wideCss) && /help help/.test(wideCss) && /hardware identity/.test(wideCss) && /record record/.test(wideCss) && /monitor export/.test(wideCss) && /debug debug/.test(wideCss) && /\.group-grid\s*\{[^}]*grid-template-columns/.test(wideCss);
     const hasContainerRule = [...document.styleSheets].some((ss) => { try { return [...ss.cssRules].some((r) => /@container/.test(r.cssText)); } catch (_) { return false; } });
-    ok("all three groups collapse at the same page-width triggers (no per-group container queries)", [".firmware-grid", ".session-grid", ".data-grid"].every((s) => wideSel.includes(s) && narrowSel.includes(s)) && cssHasRule(/grid-template-areas/) && !hasContainerRule, `1199: ${wideSel.filter((s) => /grid$/.test(s)).join(" ")} | 699: ${narrowSel.filter((s) => /grid$/.test(s)).join(" ")}`);
+    ok("all three groups collapse at the same page-width triggers (3 columns at 900 px; interim 700-899 px; 1 column below 700 px) with no container queries", [".firmware-grid", ".session-grid", ".data-grid"].every((s) => wideSel.includes(s) && narrowSel.includes(s)) && cssHasRule(/grid-template-areas/) && !hasContainerRule && interimOk && (innerWidth < 900 || trackN === 3), `interim: ${interimOk} | 899: ${wideSel.filter((s) => /grid$/.test(s)).join(" ")} | 699: ${narrowSel.filter((s) => /grid$/.test(s)).join(" ")}`);
     ok("cancel hidden until flashing", $("cancelFlashBtn").hidden);
     ok("section hints are hover helpers, not inline", !document.querySelector(".panel-hint") && document.querySelectorAll(".panel-title[data-help]").length === 6);
     ok("Monitor notes moved into a (?) helper", !$("measure").querySelector("details.field-note") && /Re-zero/.test($("measureNotesHelp").dataset.help || ""));
@@ -1953,7 +1971,8 @@ async function selfTest() {
     const hwNames = [...document.querySelectorAll(".component-name")];
     const hwRight = hwWrap.getBoundingClientRect().right;
     const hwWrapSt = getComputedStyle(hwWrap);
-    ok("hardware item names show in full; table keeps a fixed max-height and a visible scrollbar", hwNames.length === 6 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && hwWrapSt.overflowX === "auto" && hwWrapSt.overflowY === "auto" && hwWrapSt.maxHeight === "132px" && hwWrapSt.scrollbarWidth !== "none" && hwWrap.scrollHeight > hwWrap.clientHeight + 1 && hwWrap.tabIndex === 0 && cssHasRule(/\.component-table-wrap::-webkit-scrollbar/), `max ${hwWrapSt.maxHeight}, scroll ${hwWrap.scrollHeight}/${hwWrap.clientHeight}, bar ${hwWrapSt.scrollbarWidth}`);
+    const wsBarRule = (() => { for (const ss of document.styleSheets) { try { for (const r of ss.cssRules) if (r.selectorText === ".component-table-wrap::-webkit-scrollbar" && r.style.width === "12px") return true; } catch (_) {} } return false; })();
+    ok("hardware item names show in full; table keeps a fixed max-height and a visible full-width scrollbar", hwNames.length === 6 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && hwWrapSt.overflowX === "auto" && hwWrapSt.overflowY === "auto" && hwWrapSt.maxHeight === "132px" && hwWrapSt.scrollbarWidth === "auto" && hwWrap.scrollHeight > hwWrap.clientHeight + 1 && hwWrap.tabIndex === 0 && cssHasRule(/\.component-table-wrap::-webkit-scrollbar/) && wsBarRule, `max ${hwWrapSt.maxHeight}, scroll ${hwWrap.scrollHeight}/${hwWrap.clientHeight}, bar ${hwWrapSt.scrollbarWidth}, 12px rule ${wsBarRule}`);
     const hwChecks = [...document.querySelectorAll('input[name="hw-component"]')];
     const lastCheck = hwChecks[hwChecks.length - 1];
     hwWrap.scrollTop = 0; lastCheck.focus();
@@ -1964,10 +1983,11 @@ async function selfTest() {
     const mouseReach = Math.abs(hwWrap.scrollTop + hwWrap.clientHeight - hwWrap.scrollHeight) <= 1 && hwWrap.scrollTop > 0;
     hwWrap.scrollTop = 0;
     ok("all hardware rows are reachable with keyboard focus and mouse scroll", kbReach && mouseReach, `keyboard ${kbReach}, mouse ${mouseReach}`);
-    ok("hardware min column width follows longest item", Number(hwTable.style.getPropertyValue("--hw-name-ch")) === expectNameCh && Number(hwTable.style.getPropertyValue("--hw-model-ch")) === expectModelCh, `${hwTable.style.getPropertyValue("--hw-name-ch")} / ${hwTable.style.getPropertyValue("--hw-model-ch")}`);
-    const firstRowH = document.querySelector(".component-row")?.getBoundingClientRect().height || 0;
+    ok("hardware table uses fixed shared columns (check, name, model) and hides the role column while role stays searchable", getComputedStyle(hwTable).tableLayout === "fixed" && getComputedStyle(document.querySelector(".component-role")).display === "none" && pickerRows.every((r) => /sensor|mcu|encoder|imu|hub|power/.test(r.dataset.search || "")) && hwTable.getBoundingClientRect().right <= hwRight + 1 && [...document.querySelectorAll(".component-model")].every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1), `layout ${getComputedStyle(hwTable).tableLayout}`);
+    const rowHs = pickerRows.map((r) => r.getBoundingClientRect().height);
+    const firstRowH = rowHs[0] || 0;
     const searchH = $("componentFilter").getBoundingClientRect().height;
-    ok("search icon and field sized to table rows", $("componentFilter").placeholder === "Search name, model, role" && searchH > 0 && Math.abs(searchH - firstRowH) <= 4 && !!document.querySelector("#session .search-icon"), `field ${Math.round(searchH)}px, row ${Math.round(firstRowH)}px`);
+    ok("search icon and field sized to one table row line (rows may wrap in narrow 3-column cards)", $("componentFilter").placeholder === "Search name, model, role" && searchH > 0 && Math.min(...rowHs) >= searchH - 4 && Math.max(...rowHs) <= searchH + 24 && !!document.querySelector("#session .search-icon"), `field ${Math.round(searchH)}px, rows ${Math.round(Math.min(...rowHs))}–${Math.round(Math.max(...rowHs))}px`);
     const copyCsvSt = getComputedStyle($("copyCsvBtn"));
     const copyConds = { labels: $("copyCsvBtn").textContent.trim() === "Copy" && $("copyLogBtn").textContent.trim() === "Copy", aria: $("copyCsvBtn").getAttribute("aria-label") === "Copy session CSV" && $("copyLogBtn").getAttribute("aria-label") === "Copy log", icons: !!$("copyCsvBtn").querySelector("svg.copy-icon") && !!$("copyLogBtn").querySelector("svg.copy-icon"), box: copyCsvSt.backgroundColor === "rgba(0, 0, 0, 0)" && parseFloat(copyCsvSt.borderTopWidth) >= 1, collapsed: getComputedStyle($("copyCsvBtn").querySelector(".btn-label")).maxWidth === "0px", hoverRule: cssHasRule(/\.copy-btn:hover \.btn-label/), noOldLabel: !/Copy CSV|Copy log/.test(document.body.textContent), expWording: /Copy/.test($("exportHelpBtn").dataset.help || ""), logWording: /Copy/.test($("logPanel").querySelector("summary .panel-title").dataset.help || "") };
     ok("copy buttons are icon-only Copy controls with a visible transparent box", Object.values(copyConds).every(Boolean), JSON.stringify(copyConds));
@@ -1977,6 +1997,17 @@ async function selfTest() {
     const longestIdLabel = IDENTITY_LABELS.reduce((a, b) => (b.length > a.length ? b : a), "");
     ok("identity value column floor = max(label set, estimated value set)", idFloor.floor === Math.max(idFloor.label, idFloor.value) && idFloor.label >= (textWidthPx(longestIdLabel, FIELD_FONTS.label) || 0) && idFloor.floor > 0 && recFloor.floor === Math.max(recFloor.label, recFloor.value) && $("identityFields").style.getPropertyValue("--field-floor") === idFloor.floor + "px" && $("recordFields").style.getPropertyValue("--field-floor") === recFloor.floor + "px" && longestIdLabel === "espressif32 platform", `${longestIdLabel}: label ${idFloor.label}px, value ${idFloor.value}px, floor ${idFloor.floor}px`);
     ok("fields drop to two lines below the floor (label line, value line)", fieldsStacked(120, idFloor) === true && fieldsStacked(idFloor.label + idFloor.gap + idFloor.floor, idFloor) === false && fieldsStacked(2000, idFloor) === false && CH_FALLBACK_PX > 0 && VALUE_FALLBACK_CH > 0 && cssHasRule(/\.session-fields\.is-stacked label/), `floor needs ${idFloor.label + idFloor.gap + idFloor.floor}px`);
+    const trSelPre = $("s-transport");
+    if (state.mode === "mock" || trSelPre.value === "Mock") { trSelPre.value = "USB serial"; trSelPre.dispatchEvent(new Event("change")); }
+    const phFit = (el) => {
+      const cs = getComputedStyle(el);
+      const avail = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      const w = textWidthPx(el.placeholder, `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`);
+      return { ok: w > 0 && w <= avail + 0.5, w: +w.toFixed(1), avail: +avail.toFixed(1) };
+    };
+    const epFit = phFit($("s-endpoint")), noteFit = phFit($("s-note"));
+    const epHelpBtn = $("endpointHelp"), noteHelpBtn = document.querySelector(".operator-note .help");
+    ok("Endpoint and Operator note placeholders fit their fields; the full examples are in the (?) help", epFit.ok && noteFit.ok && $("s-endpoint").placeholder === "/dev/cu.usbmodem" && !/303a/.test($("s-endpoint").placeholder) && !!epHelpBtn && epHelpBtn.dataset.help === ENDPOINT_META["USB serial"].help && /\/dev\/cu\.usbmodem…/.test(epHelpBtn.dataset.help) && /USB 303a:1001/.test(epHelpBtn.dataset.help) && $("s-note").placeholder === "Optional session note" && !!noteHelpBtn && /anything you want to record/.test(noteHelpBtn.dataset.help), `endpoint ${epFit.w}/${epFit.avail}px, note ${noteFit.w}/${noteFit.avail}px`);
     ok("Transport select has exactly the four options in order", [...$("s-transport").options].map((o) => o.textContent.trim()).join("|") === "USB serial|BLE MIDI|Wi-Fi LAN RTP|Mock");
     const trSel = $("s-transport"), epIn = $("s-endpoint");
     trSel.value = "BLE MIDI"; trSel.dispatchEvent(new Event("change"));

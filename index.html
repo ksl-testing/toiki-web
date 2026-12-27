@@ -189,7 +189,7 @@
               <option value="Wi-Fi LAN RTP">Wi-Fi LAN RTP</option>
               <option value="Mock">Mock</option>
             </select></label>
-            <label><span>Endpoint</span><input id="s-endpoint" placeholder="e.g. /dev/cu.usbmodem… or USB 303a:1001" autocomplete="off"></label>
+            <label><span>Endpoint <button class="help" id="endpointHelp" type="button" aria-label="About endpoint" data-help="Endpoint for USB serial, for example /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported.">?</button></span><input id="s-endpoint" placeholder="/dev/cu.usbmodem" autocomplete="off"></label>
             <label><span>Commit</span><input id="s-commit" placeholder="short sha" autocomplete="off"></label>
             <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
             <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
@@ -219,7 +219,7 @@
             <h3 class="subsection-title">Session notes</h3>
           </div>
           <div class="board-body">
-            <label class="operator-note"><span>Operator note <button class="help" type="button" aria-label="About operator note" data-help="Optional free-text note about this session. It is saved in the session JSON only — it does not go into the session CSV rows.">?</button></span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
+            <label class="operator-note"><span>Operator note <button class="help" type="button" aria-label="About operator note" data-help="Optional free-text note about this session (anything you want to record). It is saved in the session JSON only — it does not go into the session CSV rows.">?</button></span><input id="s-note" placeholder="Optional session note" autocomplete="off"></label>
           </div>
         </section>
       </div>
