@@ -49,11 +49,11 @@ Measure accepts the CSV shapes the bench sketches actually print:
 | sketch 03 (BLE MIDI) | `t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc` (5) | used as printed |
 | sketch 02 (breath) | `t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc,tube_mm,vent_mm` (7) | used as printed |
 
-`#` comments, blank lines and the boot header are ignored; unrecognised lines are counted in `trace.bad_rows` and the first few are logged. A capture with fewer than 2 usable rows, or one stopped before 80% of the requested duration, is a **fail** — an empty trace can never pass. The serial read is cancelled at the duration limit (or on Stop), so a silent board cannot hang the page; closing the port happens before the result is shown.
+`#` comments, blank lines and the boot header are ignored; unrecognised lines are counted in `trace.bad_rows` and the first few are logged. A capture with fewer than 2 usable rows, or one shorter than the selected protocol duration, is a **fail** — an empty trace can never pass. The serial read is cancelled at the duration limit (or on Stop), so a silent board cannot hang the page; closing the port happens before the result is shown.
 
 ## Hardware build
 
-The Session panel lists owned BOM parts only, from `build-components.json` (six parts: Adafruit 5483, 6413, 5880, 6573, 5625, 258). Knobs and cables are accessories, not stack components, so they are not in the picker. Search by name, model/SKU/product ID, function/role, or manufacturer/distributor; click rows to tick parts in the build. The canonical stack id is `HW-` plus picked model numbers sorted and joined with `+` (for example `HW-5483+6413`); the alias is a friendly label only and never overwrites it. The session CSV (schema v3, 24 columns) has `transport`, `endpoint` and `unreported` columns, and ends with a `components` column holding picked parts as human-readable names + Adafruit model joined with `; ` (for example `ESP32-S3 TFT Feather (Adafruit 5483); BMP585 (Adafruit 6413)`), never bare BOM codes. The JSON session records its own filename (`json_file`) and the same identity. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as alias.
+The Session panel lists owned BOM parts only, from `build-components.json` (six parts: Adafruit 5483, 6413, 5880, 6573, 5625, 258). Knobs and cables are accessories, not stack components, so they are not in the picker. Search by name, model/SKU/product ID, function/role, or manufacturer/distributor; click rows to tick parts in the build. The table has a fixed max-height (132 px, five rows) with a visible scrollbar when not all entries fit; focus it or tab to a row checkbox to scroll by keyboard. Each picked part shows below the table as a chip with its name and Adafruit model; its × removes just that part, and the title shows manufacturer and SKU. The canonical stack id is `HW-` plus picked model numbers sorted and joined with `+` (for example `HW-5483+6413`); the alias is a friendly label only and never overwrites it. The session CSV (schema v3, 24 columns) has `transport`, `endpoint` and `unreported` columns, and ends with a `components` column holding picked parts as human-readable names + Adafruit model joined with `; ` (for example `ESP32-S3 TFT Feather (Adafruit 5483); BMP585 (Adafruit 6413)`), never bare BOM codes. The JSON session records its own filename (`json_file`) and the same identity. Old saved sessions with CFG-001/002/003 load as components `A1;A2` with the CFG id kept as alias.
 
 Candidates that are not in the BOM or wishlist — for example a future flow-sensing alternative to the BMP585 — live in [`docs/alternatives.md`](docs/alternatives.md) with source, evaluation depth, decision/blockers, and cost/availability. They are not presented as final-product parts and do not appear in the build picker.
 
@@ -64,13 +64,25 @@ Candidates that are not in the BOM or wishlist — for example a future flow-sen
 http://127.0.0.1:8137/?selftest=1
 ```
 
-Self-test runs mock flash → M-02 (60 s simulated) → M-03 → verdict gates → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
+Self-test runs mock flash → M-02 (60 s simulated) → M-03 (10 s simulated) → verdict gates → CSV build + validation, and reports PASS/FAIL in the page and in the document title.
+
+## Layout
+
+Three CSS Grid groups, each a named container with named grid areas and no framework:
+
+- **Firmware:** helper strip on top; then Select Firmware Image (1), Connected Devices (2) and Download mode info (3).
+- **Session:** Hardware Build (1), Identity (2), Record (3).
+- **Data:** Monitor (1), Export (2), Debugging (3) as one grid that flips columns and rows together.
+
+Each group collapses 3 → 2 → 1 columns by its own container width, not by viewport width. The Identity and Record value columns keep a computed floor: the wider of the longest field label set and an estimated longest value set (measured `ch` × character estimate, with a 7 px fallback). Below the floor each field drops to two lines: label, then value. The Identity column never shrinks below its floor; Record has an extra 26 px label allowance for its inline (?) help button.
+
+The Export and Debugging copy buttons are icon-only with a transparent background and a visible box. Hover or focus makes the button opaque and expands it to show `Copy`; the click copies the CSV (Export) or the full log (Debugging). The `(?)` notes say what each copy button copies. Help underlines on Download and other help buttons are 2 px.
 
 ## Verdict gates and unreported identity
 
 A measurement never shows PASS when the measured sample rate differs from the expected rate by more than 10%, or when the run is shorter than the selected protocol duration; it shows FAIL with the reasons in the Monitor panel, the log, the CSV (`stop.verdict_reason`) and the JSON. Run duration is the timestamp span plus one sample interval. The mock trace runs at 50 Hz: set Data Rate to 50 for a passing mock run, or 80 to see the rate gate fail.
 
-Empty Commit, PlatformIO core, espressif32 platform, firmware version, host or endpoint fields are never hidden: the UI shows an `Unreported: …` line and the CSV/JSON carry the value `unreported` plus an explicit `unreported` flag column/list. Export stays allowed and the Ready hint names the unreported fields; firmware version stays unreported until the firmware answers `hello` (FW-08).
+Empty Commit, PlatformIO core, espressif32 platform, firmware version, host or endpoint fields are never hidden: the UI shows an amber warning control beside the Record heading (hover, focus or tap it for the full explanation) and the CSV/JSON carry the value `unreported` plus an explicit `unreported` flag column/list. Export stays allowed and the Ready hint names the unreported fields; firmware version stays unreported until the firmware answers `hello` (FW-08).
 
 ## What is NOT verified here
 
@@ -79,3 +91,4 @@ Empty Commit, PlatformIO core, espressif32 platform, firmware version, host or e
 - BLE MIDI and Wi-Fi LAN RTP transports: Transport and Endpoint are recorded identity fields only; no BLE MIDI or RTP send/receive path exists yet.
 - The `hello` version read-back (firmware FW-08 not done — the page records `fw_version: unreported` until then).
 - The Excel-web refresh path (dummy-folder proof, ~10 min, on Kai's account).
+- Touch (`hover: none`) copy-button expansion and chip × touch target: CSS rules are present, but the test browser reported hover available. Check on a real touch device.

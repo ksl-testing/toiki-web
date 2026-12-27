@@ -406,7 +406,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .area-hardware { grid-area: hardware; }
 .area-identity { grid-area: identity; }
 .area-record { grid-area: record; }
-@container session (max-width: 848px) {
+@container session (max-width: 840px) {
   .session-grid {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: "hardware identity" "hardware record";

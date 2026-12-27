@@ -29,7 +29,7 @@ sorted by model number/name, joined with `+`, prefixed `HW-`
 free-text alias is a friendly label only and never overwrites the
 canonical id in exports. Legacy CFG-001/002/003 load as alias + A1/A2.
 
-## Sampling rate discrepancy and verdict gates (2026-12-24, gates 2026-12-25)
+## Sampling rate discrepancy and verdict gates (2026-12-24, gates 2026-12-25, clarified round 4)
 
 Measure records expected vs actual sample rate and flags >10% discrepancy
 in the metrics, log and session CSV (`trace.expected_rate_hz`,
@@ -49,10 +49,52 @@ Failures carry a reason string (`judgeMeasurement`) shown in Monitor, the log,
 Empty Commit, PlatformIO core, espressif32 platform, firmware version, host
 or endpoint are recorded as `unreported` (never blank or `nocommit`) and are
 listed in an explicit `unreported` CSV column / `unreported_fields` JSON
-list, with a visible `Unreported: …` line in the Session card and in the
-export Ready hint. Export is still allowed and the flag travels with the
-session, rather than blocking export forever on `fw_version` (which stays
-`unreported` until the firmware answers `hello`, FW-08).
+list, with an amber warning control beside the Record heading (round 4: the
+same hover/focus/click tooltip as `(?)` help, showing `Unreported: …` and the
+full explanation) and the same field names in the export Ready hint. Export
+is still allowed and the flag travels with the session, rather than blocking
+export forever on `fw_version` (which stays `unreported` until the firmware
+answers `hello`, FW-08).
+
+## Layout groups, field floor and copy control (2026-12-27)
+
+- **Three named grid groups with container queries (round 4).** Firmware
+  (helper strip; Select Firmware Image, Connected Devices, Download mode
+  info), Session (Hardware Build, Identity, Record) and Data (Monitor,
+  Export, Debugging). Each group is a CSS container (`firmware`, `session`,
+  `data`) and its inner grid uses `grid-template-areas` with 3 → 2 → 1
+  columns by container width. Viewport media queries could not collapse a
+  group independently, and a flex wrapper could not flip Monitor/Export/
+  Debugging together. No framework or CDN.
+- **Identity/Record field floor.** The value column keeps at least
+  `max(longest label set, estimated longest value set)` px. Labels are a
+  static set measured once with canvas text metrics (8 px label allowance +
+  26 px for Record's inline (?) button); values are a static character
+  estimate × one measured `ch` at the 12.5 px field font (7 px fallback ch;
+  16 ch fallback estimate; +14 px input padding/border). Below the floor
+  (label + 8 px gap + floor), `is-stacked` puts each field on two lines:
+  label, then value. Measuring the live value was rejected (layout would
+  jump while typing).
+- **M-02 is 60 s and M-03 is ~10 s (deliberate, unchanged).** The Test
+  select labels say so and its change handler sets Duration 60 (M-02) or 10
+  (M-03); the selftest fixtures use `mockTrace("M-02", 60, …)` and
+  `mockTrace("M-03", 10, …)`. The M-03 gentle-breath waveform is defined for
+  the first 7 s (3 s rest, 1 s ramp to 8 hPa, 2 s hold, 1 s release) and
+  rests after that, so a manual 60 s M-03 run still passes but is not the
+  default protocol. Duration is an editable field (2–300 s); nothing in the
+  files populates both tests at 60 s.
+- **Copy control.** Copy is an icon-only button with a transparent background
+  and a visible 1 px box over the output text. On hover/focus it becomes
+  opaque and expands to show `Copy`; the click copies. Text labels (`Copy
+  CSV`, `Copy log`) were rejected as inconsistent and as hiding text behind
+  an opaque box. The Export and Debugging `(?)` notes carry the wording.
+- **Hardware table scrollbar.** The table keeps a fixed 132 px max-height
+  (five rows) with `overflow-y: auto` and a visible thin scrollbar, instead
+  of `scrollbar-width: none`; the sixth owned part is one scroll (or one Tab
+  press to its checkbox) away. The wrapper is focusable (`tabindex="0"`) so
+  the keyboard can scroll it too. Raising the height to show all six rows
+  would remove the scrollbar again; revisit if the owned list grows or Kai
+  prefers no scroll for six rows.
 
 ## Future roadmap — low priority, unvetted/unscoped
 

@@ -593,3 +593,420 @@ rows `fail/pass/fail` and `stop.verdict_reason` rows carried the same reasons.
 - README's older "mode toggle" wording was left as-is where it still
   describes the Mock button; no other docs were changed beyond the CSV /
   BOM / gate notes listed above.
+---
+
+## Round 4 — 2026-12-27 (Kai's review of the round-3 preview, pass 4)
+
+Branch `ui/device-confirm-stack-alt`, base head before this round `f10d5ca`.
+Preview only; `main`, production and `ui/device-confirm-stack` were not touched.
+Code commit `420a54d` (app.js, index.html, styles.css); docs + screenshots +
+the 8 px session container-threshold tweak follow in the docs commit.
+
+### A. M-02 and M-03 durations — answer from the files (no change)
+
+Kai asked whether M-02 and M-03 being populated at 60 s for rest null and
+gentle breath was deliberate or should be revisited. **The files do not
+populate both at 60 s; the split is deliberate and stays unchanged.**
+
+- `index.html`: the Test options are `M-02 · at-rest null (60 s)` and
+  `M-03 · gentle breath (~10 s)`; Duration defaults to 60.
+- `app.js` `#m-test` change handler: sets Duration to `60` for M-02 and `10`
+  for M-03. The selftest checks 10 after choosing M-03 and 60 after choosing
+  M-02.
+- Selftest fixtures: `mockTrace("M-02", 60, 150, 0)` and
+  `mockTrace("M-03", 10, 150, 0)`. `mockTrace(test, durationS, …)` generates
+  `durationS × 50 Hz` rows; the gentle-breath waveform is defined for the
+  first 7 s (3 s rest, 1 s ramp to 8 hPa, 2 s hold, 1 s release) and rests
+  after that.
+- `docs/decisions.md`: the duration gate compares the covered run length with
+  "the selected protocol duration", not a hard-coded number.
+- `README.md` said "M-02 (60 s simulated) → M-03" without a duration for
+  M-03; that wording is the only thing that could read as "both 60 s". It now
+  says "M-03 (10 s simulated)".
+- Deployed preview check: selecting `M-03` gives Duration `10`; selecting
+  `M-02` gives `60` (measured on the alias, 2026-12-27).
+- Duration is an editable field (min 2, max 300 s). A hand-typed 60 s M-03 run
+  is allowed and would cover the 7 s breath once and then rest; it is not the
+  default and not a bug. If Kai saw 60 in Duration right after picking M-03,
+  the steps and browser are needed to reproduce it — the deployed page and the
+  selftest both show 10.
+
+### B. Unreported warning control
+
+**Feedback:** turn the "unreported" flag into a warning-style hover control
+like `(?)`: amber warning icon plus the long explanation in a tooltip, beside
+the Record heading, visible before the note; keep amber and keep export
+allowed.
+
+**Decision / change:** the `<p class="unreported-note">` line under the Record
+fields is gone. `#unreportedNote` is now a 20×20 `<button class="help
+warn-help">` with an inline triangle-exclamation SVG in the uppercase Record
+`h3`, before Build alias and Operator note. It uses the same hover/focus/click
+help popover as `(?)` (`initHelpPopover` matches `.help, [data-help]`), so it
+works on mouse hover, keyboard focus and tap. `updateUnreportedNote()` sets
+`data-help` to `Unreported: <fields>. Empty fields are written as unreported
+and listed in the CSV unreported column and the JSON unreported_fields list.
+Export stays allowed and the flag travels with the session. Firmware version
+stays unreported until the firmware answers hello (FW-08).` It hides only
+when no field is unreported (normally it stays visible on `fw_version`).
+Colours: `color: var(--warn)`, `background: var(--warn-bg)`, `border-color:
+var(--warn-border)`; hover/focus use `--warn-text`/`--warn`. Export rules are
+unchanged (never blocked by unreported fields); the Ready hint still lists
+the unreported fields.
+
+**Rejected alternatives:** keeping the orange text paragraph (it sits after
+the fields and takes a whole column of height); a banner notice (too loud for
+a field that is expected until FW-08); blocking export on unreported fields
+(still blocks forever on `fw_version`).
+
+**Evidence:** selftest: `#unreportedNote` is a `BUTTON` with `warn-help`, has
+an SVG, sits inside the Record `h3` / `#recordFields`, is not inside
+`.operator-note`, its computed colour equals `var(--warn)`, no
+`.unreported-note` element exists, export button is enabled with empty
+commit/pio/platform; `data-help` lists `commit`, `pio`, `platform`,
+`fw_version` when empty and only `fw_version` when filled. Measured at 900:
+icon 20×20 at x=709.9, y=401.1 (Record heading row); hover popover 340×144.9
+at x=542, y=97, not clipped. At 390: icon at x=76.9, y=1102.1 beside the
+Record heading.
+
+### C. Identity column minimum width and two-line fallback
+
+**Feedback:** the Identity column shrinks too much. Compute a minimum column
+width for the identity value column from the longest field label and an
+estimated longest field value (character estimate in ch, or one-time
+measurement). Longest label set is static; value estimates need a sensible
+fallback. Below that floor, drop each field to two lines: label on one line,
+value on the next. Take the max of label-set width and value-set width as the
+column floor before the two sub-columns become row groups.
+
+**Decision / change:** `fieldFloor(labels, estimates, extras)` measures label
+text once with canvas text metrics at the 12 px label font (`+8 px` label
+allowance), and estimates values as `character estimate × measured 1ch` at
+the 12.5 px field font (`+14 px` input padding/border). Fallbacks: `ch` = 7 px
+if canvas measurement is unavailable; any label without an estimate uses 16
+characters. Identity labels are the static set `Date, Host, Port, Transport,
+Endpoint, Commit, PlatformIO core, espressif32 platform` with value estimates
+10/10/16/12/16/7/6/6 characters. `floor = ceil(max(label set, value set))`
+= `142 px` (value set 16 ch × 8.0 px + 14 px); label set is 131 px. The
+value column is `minmax(var(--field-floor), 1fr)` in the two-column layout.
+When the card width is below `label + 8 px gap + floor` (281 px for Identity)
+`layoutFields()` adds `is-stacked`, which makes each field a row group:
+label on its own line, value below (`label { display: grid }`). A
+`ResizeObserver` on the session grid plus window resize re-evaluates it.
+
+Record uses the same helper with its two labels; `Operator note` carries an
+inline `(?)` button, so it gets a static `+26 px` label allowance. Record
+floor = 158 px (18 ch Build alias / 16 ch Operator note), two-column need =
+`110 + 8 + 158 = 276 px`.
+
+**Rejected alternatives:** measuring the live value of each field (layout would
+jump while typing, and empty fields have no value to measure); a fixed pixel
+label column (wastes space on short labels, clips long ones); CSS-only `ch`
+floors (a container query cannot use a custom property in its condition, so
+the stacked switch is done with a ResizeObserver); using the full
+placeholder lengths as estimates (the 36-character endpoint placeholder
+would force a ~290 px value column and push Identity to a full row at 900).
+
+**Evidence (deployed alias, Chromium headless):**
+- 1240: Identity 424.8 px, two columns 127 + 289.8, not stacked; Record
+  314 px, 110 + 196, not stacked; no label overflow, inputs inside card.
+- 900 (overlay-scrollbar layout, client 900): Identity 297 px, two columns
+  127 + 162, not stacked, all labels single line, no label/input overlap;
+  Record 235 px → **stacked** (two-line fields, inputs 235 px wide) because
+  235 < 276. This is the floor rule working, not a regression: the Identity
+  column keeps its two sub-columns at 900, Record drops to row groups.
+- 885 viewport (same as 900 with a 15 px classic scrollbar): session 3
+  columns 302.3 / 289.7 / 235, Identity 289.7 ≥ 281 → still two columns, no
+  overflow (`scrollWidth 885 = clientWidth 885`). At 878 it collapses to 2
+  columns (`hardware identity` / `hardware record`), Identity 415 px.
+- 760: session 2 columns 356 / 356, both cards two-column (Identity 127 +
+  221, Record 110 + 238). 700: 326 / 326, Identity 127 + 191, Record
+  110 + 208. 390: 1 column, Identity 364 px (127 + 229), Record 364 px
+  (110 + 246), both two-column.
+- Selftest: floor equals `max(label, value)`, label ≥ measured longest label
+  text, `--field-floor` set on both cards, `fieldsStacked(120)` true,
+  `fieldsStacked(needed)` and `fieldsStacked(2000)` false, `.is-stacked
+  label` rule present.
+- Pushback: a placeholder longer than a field's estimate still clips inside
+  the input (for example the 36-character Endpoint placeholder at 900 shows
+  `e.g. /dev/cu.usbmodem…` in a 162 px input). The floor is computed from
+  value estimates, not placeholders; raise the Endpoint estimate if Kai wants
+  the whole placeholder visible at 900, which would cost Identity width.
+
+### D. Hardware build chips
+
+**Feedback:** each selected component is a clearable chip below the picker;
+clicking × clears that one component; hover shows manufacturer and SKU (title
+is fine; add a touch-friendly way if cheap); keep search and checkboxes.
+
+**Decision / change:** `refreshBuildPreview()` now renders `.build-chip`
+elements inside `#selectedComponents` (below the table and Clear all, same
+`.selected-line`): component name, Adafruit model, and a real `<button
+class="chip-x">×</button>` with `aria-label="Remove <name>"`. `removeComponent
+(id)` unchecks just that part, re-renders the picker, preview, export state
+and saved session. Each chip's `title` is `<name> — manufacturer Adafruit,
+SKU <sku> (<part>)`. Touch-friendly: the chip text itself shows the
+manufacturer + SKU (`Adafruit 5483`) without a hover, and `.chip-x` grows to
+30×30 under `pointer: coarse`. Table search, checkboxes, row-click toggle and
+`Clear all ×` are unchanged.
+
+**Rejected alternatives:** text-only selected line (no per-part clear);
+chips with name only (manufacturer would need hover on touch); a custom
+popover per chip (native title is enough for desktop, the visible model
+covers touch).
+
+**Evidence:** selftest: 3 chips after selecting A1/A2/A3; chip titles match
+`manufacturer Adafruit, SKU \d+`; clicking the BMP585 × leaves `A1;A3` and
+canonical `HW-5483+5880`; chips stay after the table wrapper, search +
+6 checkboxes remain. 900 mock flow: 3 chips 238/232/160 px wide, right edges
+257/251/179 inside the 310 px Hardware card. 390: same chip widths inside the
+364 px card; page `scrollWidth 390 = clientWidth 390`.
+
+### E. Hardware table sizing
+
+**Feedback:** give the table a fixed max-height from available box space with
+`overflow-y: auto` so the scrollbar shows when not all entries fit; it
+currently hides entries with no scrollbar. No horizontal scroll now.
+
+**Decision / change:** `.component-table-wrap` keeps a fixed
+`max-height: 132px` (five 26 px rows) with `overflow-y: auto`; the hidden-
+scrollbar rules (`scrollbar-width: none`, `::-webkit-scrollbar { display:
+none }`) are removed and replaced by a visible thin scrollbar
+(`scrollbar-width: thin`, `scrollbar-color: var(--accent-dim) var(--surface2)`,
+8 px webkit track/thumb). The wrapper is `tabindex="0"` with
+`role="group"` and an aria-label, so keyboard focus on the wrapper scrolls
+with arrow keys, and Tab to a row checkbox scrolls that row into view. No
+horizontal scrollbar is built; the table still fits the column width.
+
+**Rejected alternatives:** hiding the scrollbar and relying on touch/wheel
+(the reported bug); growing the card to show all six rows (no scrollbar and a
+taller Hardware column); horizontal scroll (not asked).
+
+**Evidence (deployed alias):** at 900 the table wrap is 310 px wide, `max-
+height 132px`, `scrollHeight 158`, `clientHeight 130`, `scrollbar-width thin`,
+`overflow-y auto`, no horizontal scroll, 6 rows, 5 visible at rest;
+`scrollTop 0` + focus on the last checkbox scrolls the wrap (`scrollTop 28`)
+and keeps that checkbox fully inside the wrap; setting `scrollTop` to the end
+reaches the bottom row; `tabIndex 0`. Same numbers at 390 (wrap 364 px), 760
+(356 px), 700 (326 px), 1240 (443 px). Selftest asserts the same values and
+that `scrollHeight > clientHeight + 1`.
+
+**Pushback:** 132 px means the 6th owned part is one scroll (or one Tab)
+away instead of all six being visible without scrolling. If Kai prefers all
+six visible, set `max-height` back to 170 px; with six parts the scrollbar
+then only appears when a filter or a smaller box overflows.
+
+### F. CSS Grid groups and container queries
+
+**Feedback:** clean grid-based layout with CSS Grid named areas at group
+level and container queries for column collapse; each group 3 columns
+collapsing to 2 or 1 by container width and available space; each field wraps
+or stacks by its content; no framework. References checked:
+cssgridgenerator.net (form and three-column layouts), webdesignerwall
+responsive column layouts, W3Bits grid generator — all plain CSS Grid ideas,
+no code copied.
+
+**Decision / change:** three `.group` wrappers are CSS containers
+(`container-type: inline-size`, names `firmware`, `session`, `data`). Each
+holds one `.group-grid` with `grid-template-areas` and named areas:
+
+| Group | 3 columns (container width) | 2 columns | 1 column |
+|---|---|---|---|
+| `firmware` | `image devices info` ≥ 900 px | `image devices` / `info info` 660–899 px | `image` / `devices` / `info` < 660 px |
+| `session` | `hardware identity record` ≥ 841 px | `hardware identity` / `hardware record` 600–840 px | `hardware` / `identity` / `record` < 600 px |
+| `data` | `monitor export debug` ≥ 1000 px | `monitor export` / `monitor debug` 680–999 px | `monitor` / `export` / `debug` < 680 px |
+
+No framework, no CDN, no build step; existing design tokens only. The old
+`.session-layout`, `.bottom-grid`, `.side-stack` and `.flash-board` wrappers
+are gone. `.bottom-grid` and `.side-stack` rules were removed; `.flash-board`
+became per-block bordered `.board-block` cards inside `firmware-grid`.
+
+**Rejected alternatives:** viewport media queries only (they cannot collapse
+one group independently of another); flex wrappers (no named areas, no single
+grid flip for Monitor/Export/Debugging); Tailwind/React/shadcn (not allowed).
+
+**Evidence (deployed alias):** areas computed at 1240 = `image devices info`
+(firmware 415/518/249), `hardware identity record` (session
+443/425/314), `monitor export debug` (data 535/334/334); at 900 =
+`image devices` / `info info` (387/465 + full-row info), `hardware identity
+record` (310/297/235), `monitor export` / `monitor debug` (550/324); at 760
+and 700 session 2 columns 356/356 and 326/326; at 390 all three groups 1
+column (364 px, firmware image→devices→info, session hardware→identity→record,
+data monitor→export→debug). No horizontal overflow at 1240, 900, 885, 878,
+760, 700, 390 (document `scrollWidth = clientWidth` in every case). Selftest
+checks the three container rules and named areas.
+
+### G. Section order
+
+**Feedback / change:** Firmware group: helper strip on top (`#connectPrep`:
+"Steps: put the board in download mode, press Connect + identify device,
+then pick a .bin and flash.", mock variant, `?`), then Select Firmware Image
+(column 1), Connected Devices (column 2), Download mode info (column 3,
+moved out of the top strip: "Hold BOOT, tap RESET, release BOOT. Then press
+Connect + identify device and pick the USB serial port."; in Mock mode a
+note says no board or download mode is needed). Session group: Hardware Build
+(1), Identity (2), Record (3) — Hardware Build now precedes Identity and
+Record in DOM and visual order at every width. Data group: Monitor (1),
+Export (2), Debugging (3) as direct children of one grid (the `.side-stack`
+wrapper is removed) so columns and rows flip together. Section nav labels and
+order (Firmware, Session, Monitor, Export, Debugging) are unchanged.
+
+**Evidence:** selftest: `#firmwareGrid` children are `area-image`,
+`area-devices`, `area-info`, `#connectPrep` is outside the grid, dropzone
+precedes connect button, info contains `Hold` + `<kbd>`; `#sessionGrid`
+children are `hardware-stack`, `session-fields`, `session-record`;
+`#dataGrid` children ids are `measure/export/logPanel`; no `.bottom-grid,
+.side-stack`. 900: image 387.3 at x=19, devices 464.7 at x=416.3 (same y
+112.5), info full row y=261.8; session y=401.1 hardware→identity→record;
+data y=816.5 monitor left, export and debug stacked right. 390: image →
+devices → info; hardware → identity → record; monitor → export → debug.
+
+**Pushback:** at 900 the Firmware group is 2 columns (image 387 / devices 465
+and the info block on a full-width strip under them) because three columns
+need a ≥ 900 px container; at 1240 it is three columns (415 / 518 / 249). The
+Data group is 2 columns at 900 (Monitor 550, Export/Debugging 324 each
+stacked — same widths as round 3) and 3 columns at ≥ 1000 px container
+(1240: 535/334/334). An idle 900×900 page is now 1090 px tall (was 947 in
+round 3): the extra height is the Download mode box, the chips row and the
+stacked Record fields. No horizontal overflow (900/900).
+
+### H. Copy buttons and download underline
+
+**Feedback:** Export and Debugging copy buttons are inconsistent. Make them
+icon-only with a transparent background and a visible box so text behind is
+readable; on hover the button becomes more opaque and expands to show the text
+`Copy`; the click happens after that; do not write `Copy CSV`; put the wording
+in the `(?)` if missing; make the download underscore obvious.
+
+**Decision / change:** both `#copyCsvBtn` and `#copyLogBtn` are now `<button
+class="btn copy-btn">` with a 14 px clipboard SVG (`svg.copy-icon`) and
+`<span class="btn-label">Copy</span>`. Default: `background: transparent`,
+`border: 1px solid var(--border)`, `opacity: .85`; `.btn-label` has
+`max-width: 0; opacity: 0`. On `:hover` or `:focus-visible` the button goes
+`opacity: 1`, `background: var(--surface)`, `border-color: var(--accent-dim)`
+and the label expands to `max-width: 48px` with a 5 px gap (measured 34 px
+text, button 65 px). Clicking still calls the same copy handler (CSV text /
+full log text). `aria-label` keeps the payload name (`Copy session CSV`,
+`Copy log`). `Copy CSV` and `Copy log` no longer appear anywhere in the page
+text. Export `(?)` now starts "The clipboard icon button copies the session
+CSV text to the clipboard; hover over it and it expands to show Copy.";
+Debugging summary help now ends "…The clipboard icon button copies the full
+log text; hover over it and it expands to show Copy." Help underlines on
+Download and the other `data-help` buttons are now 2 px dashed
+(`text-decoration-thickness: 2px`), with a separate `.copy-btn[data-help]
+.btn-label { text-decoration: none }` so Copy itself has no underline.
+Under `hover: none` the copy button keeps a light translucent background so
+the box stays visible on touch.
+
+**Rejected alternatives:** text labels `Copy CSV` / `Copy log` (the
+inconsistency Kai reported, and an opaque box hides text behind it);
+always-expanded `Copy` (covers the first log/preview line); removing the help
+underline (the download help cue would disappear).
+
+**Evidence (deployed alias, 900):** before hover on the Export block the
+label is 0 px and the button background is `rgba(0, 0, 0, 0)` with a 1 px
+border; hovering the block shows `.output-tools` (opacity 1) and the button
+stays transparent with label 0 px; hovering the button gives
+`opacity: 1`, opaque `var(--surface)` background, button 65 px, label 34 px,
+text `Copy`; clicking logs `Copied session CSV (59 rows) to clipboard.` and
+the clipboard holds 24,249 characters starting with the schema v3 header.
+Download label computed style: `underline`, `2px`. Selftest asserts all of
+these including the CSS rules and `(?)` wording.
+
+### I. Empty Monitor text
+
+**Feedback:** "No samples yet — start a measurement" is too tiny and
+pointless; make it useful or remove it.
+
+**Decision / change:** the empty chart is now drawn at true CSS pixel size
+(canvas backing store = CSS size × device pixel ratio, so chart text is no
+longer scaled down from the 860 px attribute), with three muted grid lines and
+three readable lines: **No samples yet** (600 14 px), `Start a measurement to
+plot Δp (hPa) over time.` (12 px), `M-02 at-rest null · M-03 gentle breath`
+(12 px). A `ResizeObserver` on the canvas redraws it when the column width
+changes. The old one-line canvas text is removed.
+
+**Rejected alternatives:** keeping the small top-left text (scaled down and
+gave no next step); a blank black canvas (no hint at all).
+
+**Evidence:** at 900 the chart CSS box is 528×112 and the backing store is
+528×112; 1240: 513×112; 760: 440×120; 700: 402×120; 390: 364×120. Selftest
+checks the hint strings and that backing size matches CSS size × dpr.
+
+### J. Other fix found in this pass
+
+`refreshExportState()` used to replace the Export `(?)` help with the
+disabled reason and never restore it; the selftest caught that the long
+Export wording was lost after a disabled state. The base help is now kept in
+`dataset.helpBase` and the reason is prefixed while export is disabled. The
+Monitor `(?)` note and README still said "stopped before 80% of its duration"
+from before the round-3 gate; both now say "shorter than the selected
+protocol duration".
+
+### K. Unchanged (re-verified in the mock flow)
+
+- In-page confirm only: 0 native dialogs during the flow; `#confirmPanel`
+  appeared with the Flash firmware text, Confirm completed the flash.
+- Shared device row, canonical stack id (`HW-5483+5880+6413`),
+  owned-part picker, transport/endpoint fields, verdict gates, export schema
+  v3 (24 columns), selftest PASS.
+- Mock flow on the deployed alias at 900: Mock → Connect (ESP32-S3 mock, MAC
+  24:6F:28:AA:BB:CC) → merged `.bin` 131,072 bytes → Flash → confirm → "Flash
+  complete — boot banner seen…" → M-02 stopped 1.6 s expected 50 FAIL
+  `duration: measured 1.6 s, shorter than the selected 60 s` → M-03 10 s
+  expected 50 PASS (`+0.0%`) → M-02 1.5 s expected 80 FAIL `rate: measured
+  50.0 Hz vs expected 80.0 Hz (-37.5%, over the 10% limit); duration:
+  measured 1.5 s, shorter than the selected 60 s`. CSV 60 lines incl header,
+  24 columns, host `mock`, transport `Mock`, endpoint `mock`, unreported
+  `fw_version`, components `ESP32-S3 TFT Feather (Adafruit 5483); STEMMA QT
+  encoder (Adafruit 5880); BMP585 (Adafruit 6413)`, verdict rows
+  fail/pass/fail; JSON schema 3 with `csv_file` / `json_file` and the same
+  stops and reasons; trace CSVs 81 / 500 / 76 samples.
+
+### L. Validation snapshot — round 4
+
+- `node --check app.js`: exit 0.
+- Selftest, local (`http://127.0.0.1:3001/?selftest=1`, temporary headless
+  Chromium outside the repo): **SELFTEST PASS, 90 PASS / 0 FAIL**.
+- Selftest, deployed preview
+  (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`):
+  **SELFTEST PASS, 90 PASS / 0 FAIL**; deployed `app.js`, `styles.css`,
+  `index.html`, `build-components.json` sha256 equal the local files.
+- Deployment checked for the code commit:
+  `26b493a4-0b88-4b60-933a-e6b817583922` (short `26b493a4`, commit
+  `420a54d5fc3e6bef0800969a22cd01cedb904aff`, deploy success
+  `2026-12-27T04:10:26Z`, alias
+  `ui-device-confirm-stack-alt.toiki-web.pages.dev`). The docs commit after it
+  also changes the session 3-column threshold from 848 to 840 px and was
+  checked on the same alias after its own preview build.
+- Overflow: 1240 `1240/1240` (height 996); 900 `900/900` (height 1090 idle,
+  1611 after the mock flow with three stops); 885 `885/885`;
+  878 `878/878`; 760 `760/760`; 700 `700/700`; 390 `390/390` idle (2076),
+  with 3 chips (2220); 390 confirm/flashed screenshots 390 wide.
+- Hardware table scrollbar at 900 and 390: visible thin scrollbar, 6 rows,
+  `scrollHeight 158` vs `clientHeight 130`, 5 visible at rest, last row
+  reachable by Tab focus and mouse scroll (see E).
+- Screenshots refreshed from the deployed build in `docs/ui-review-alt/`:
+  `desktop-900-{idle,connected,confirm,flashed,selftest}.png` (900 px wide;
+  heights 1090 / 1318 / 1432 / 1318 / 2875) and
+  `mobile-390-{idle,confirm,flashed}.png` (390 px wide; heights 2076 / 2841
+  / 2701). They were taken with full-page capture at scrollY 0.
+
+### M. Unverified / open — round 4
+
+- Touch (`hover: none`): the copy-button expansion and translucent box, the
+  chip × 30 px target, and the table touch scroll were not observed; the test
+  browser reported hover available. CSS rules exist (`@media (hover: none)`,
+  `@media (pointer: coarse)`); check on a real touch device.
+- Real hardware flash/backup and real CDC measurement were not exercised (no
+  board); all flow checks are mock.
+- BLE MIDI and Wi-Fi LAN RTP remain recorded identity fields only; no BLE or
+  RTP transport code exists.
+- BOM ids A4–A6 are still assigned in list order (the custom-controller BOM
+  file is not readable here); correct them if the real BOM differs.
+- The scrollbar in the headless test browser is an overlay scrollbar (client
+  width 900 at a 900 viewport); the classic 15 px scrollbar case was checked
+  by measuring an 885 px viewport and is reported under C and F.
+- Background: a temporary headless Chromium and its system libraries were
+  installed under `/tmp/pw` (outside the repo) because the local preview host
+  needed a sign-in; no project files or dependencies were added.
