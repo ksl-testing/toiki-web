@@ -139,11 +139,12 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 
 /* Cards and one-page grid */
 .cards { display: grid; gap: var(--s-3); min-width: 0; }
-.bottom-grid {
-  display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(250px, 1fr);
-  gap: var(--s-3); align-items: start; min-width: 0;
-}
-.side-stack { display: grid; gap: var(--s-3); min-width: 0; }
+/* Each group is its own container; the inner grid collapses columns by container width. */
+.group { container-type: inline-size; }
+.group-firmware { container-name: firmware; }
+.group-session { container-name: session; }
+.group-data { container-name: data; }
+.group-grid { display: grid; gap: var(--s-5); align-items: start; min-width: 0; }
 
 .panel {
   position: relative; min-width: 0; margin: 0; scroll-margin-top: 64px;
@@ -173,7 +174,27 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 .output-wrap:hover .output-tools, .output-wrap:focus-within .output-tools { opacity: 1; }
 @media (hover: none) { .output-tools { opacity: 1; } }
 .output-tools .btn { padding: 2px 7px; font-size: var(--fs-sm); min-height: 22px; background: var(--surface2); }
-.output-tools .copy-btn { font-weight: 600; }
+/* Copy is icon-only, transparent with a visible box, so text behind stays readable.
+   On hover/focus it becomes opaque and expands to show the text Copy; click copies. */
+.output-tools .copy-btn {
+  display: inline-flex; align-items: center; gap: 0; padding: 2px 5px;
+  background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--text); font-weight: 600; opacity: .85;
+  transition: opacity .12s ease, background-color .12s ease, border-color .12s ease;
+}
+.copy-btn .copy-icon { width: 14px; height: 14px; flex: none; display: block; }
+.copy-btn .btn-label {
+  display: inline-block; max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap;
+  margin-left: 0; transition: max-width .16s ease, opacity .12s ease, margin-left .16s ease;
+}
+.copy-btn[data-help] .btn-label { text-decoration: none; }
+.copy-btn:hover, .copy-btn:focus-visible {
+  opacity: 1; background: var(--surface); border-color: var(--accent-dim);
+}
+.copy-btn:hover .btn-label, .copy-btn:focus-visible .btn-label { max-width: 48px; opacity: 1; margin-left: 5px; }
+@media (hover: none) {
+  .output-tools .copy-btn { background: color-mix(in srgb, var(--surface) 75%, transparent); }
+}
 
 /* Inputs, buttons, labels */
 input, select {
@@ -195,7 +216,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .btn:disabled, .btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; }
 .btn[aria-disabled="true"]:hover { border-color: var(--border); }
-.btn[data-help] .btn-label { text-decoration: underline dashed 1px; text-underline-offset: 3px; }
+.btn[data-help] .btn-label { text-decoration: underline dashed 2px; text-underline-offset: 3px; text-decoration-thickness: 2px; }
 .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .btn-primary:hover { border-color: var(--accent); filter: brightness(1.08); }
 .btn-primary[aria-disabled="true"]:hover { border-color: var(--accent); filter: none; }
@@ -230,6 +251,13 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   padding: var(--s-4) var(--s-5); font-size: var(--fs-md); line-height: 1.45; color: var(--text);
   box-shadow: 0 6px 20px var(--shadow); overflow-wrap: anywhere;
 }
+/* Amber warning control: same hover/focus/click tooltip as (?) help. */
+.warn-help {
+  width: 20px; height: 20px; border-color: var(--warn-border);
+  background: var(--warn-bg); color: var(--warn);
+}
+.warn-help:hover, .warn-help:focus-visible { color: var(--warn-text); border-color: var(--warn); }
+.warn-help svg { display: block; }
 
 /* Firmware */
 .prep {
@@ -242,22 +270,43 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .prep-mock { font-size: var(--fs-sm); }
 .prep strong { color: var(--text); }
 .prep em { font-style: normal; font-weight: 600; }
-.prep kbd {
+.prep kbd, .mode-info-text kbd {
   font: var(--fs-xs) var(--font-mono); padding: 0 4px;
   border: 1px solid var(--border); border-bottom-width: 2px; border-radius: var(--radius-sm);
   background: var(--bg); color: var(--text);
 }
+.prep + .group-grid { margin-top: 0; }
 
 .connect-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-3); }
 #mockNote { font-size: var(--fs-xs); }
 
-.flash-board {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+/* Firmware group: image (1), devices (2), download mode info (3).
+   Collapses 3 -> 2 -> 1 columns by its own container width. */
+.firmware-grid {
+  grid-template-columns: minmax(280px, 1fr) minmax(390px, 1.25fr) minmax(170px, .6fr);
+  grid-template-areas: "image devices info";
+}
+.area-image { grid-area: image; }
+.area-devices { grid-area: devices; }
+.area-info { grid-area: info; }
+@container firmware (max-width: 899px) {
+  .firmware-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+    grid-template-areas: "image devices" "info info";
+  }
+}
+@container firmware (max-width: 659px) {
+  .firmware-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "image" "devices" "info";
+  }
+}
+.board-block {
+  min-width: 0; display: flex; flex-direction: column;
   border: 1px solid var(--border); border-radius: var(--radius-md);
   background: var(--bg); overflow: hidden;
 }
-.board-block { min-width: 0; }
-.board-block + .board-block { border-left: 1px solid var(--border); }
+.mode-info-text { margin: 0; font-size: var(--fs-md); }
 .board-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-4);
   padding: var(--s-2) var(--s-4); background: var(--surface2);
@@ -348,16 +397,40 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .progress-bar { flex: 1; height: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-pill); overflow: hidden; }
 .progress-bar span { display: block; height: 100%; width: 0; background: var(--accent); }
 
-/* Session: Identity and Record are the first two cards, Hardware build last */
-.session-layout {
-  display: grid;
-  grid-template-columns: minmax(205px, .9fr) minmax(215px, 1fr) minmax(320px, 1.35fr);
-  gap: var(--s-5); align-items: start;
+/* Session group: Hardware build (1), Identity (2), Record (3).
+   Collapses 3 -> 2 -> 1 columns by its own container width. */
+.session-grid {
+  grid-template-columns: minmax(300px, 1.2fr) minmax(286px, 1.15fr) minmax(235px, .85fr);
+  grid-template-areas: "hardware identity record";
+}
+.area-hardware { grid-area: hardware; }
+.area-identity { grid-area: identity; }
+.area-record { grid-area: record; }
+@container session (max-width: 848px) {
+  .session-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "hardware identity" "hardware record";
+  }
+}
+@container session (max-width: 599px) {
+  .session-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "hardware" "identity" "record";
+  }
 }
 .session-fields, .session-record {
-  display: grid; grid-template-columns: min-content minmax(0, 1fr);
+  display: grid; grid-template-columns: min-content minmax(var(--field-floor, 0px), 1fr);
   gap: var(--s-2) var(--s-4); align-items: center; min-width: 0;
 }
+/* Below the computed column floor each field drops to two lines: label, then value. */
+.session-fields.is-stacked, .session-record.is-stacked {
+  grid-template-columns: minmax(0, 1fr); gap: var(--s-2); align-items: stretch;
+}
+.session-fields.is-stacked label, .session-record.is-stacked label {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px;
+}
+.session-fields.is-stacked label > span, .session-record.is-stacked label > span { white-space: normal; padding-right: 0; }
+.session-fields.is-stacked .field-note, .session-record.is-stacked .field-note { grid-column: auto; }
 .session-fields .subsection-title, .session-record .subsection-title, .session-record .field-note { grid-column: 1 / -1; }
 .session-fields label, .session-record label { display: contents; font-size: var(--fs-sm); color: var(--muted); }
 .session-fields label > span, .session-record label > span {
@@ -365,7 +438,6 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 }
 .session-fields input, .session-fields select, .session-record input, .session-record select { padding: 3px 6px; height: 26px; }
 .session-fields input[readonly] { opacity: .75; cursor: default; }
-.unreported-note { color: var(--warn); }
 .subsection-title {
   font-size: var(--fs-sm); font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
   color: var(--muted); margin: 0; min-height: 18px; display: flex; align-items: center; gap: var(--s-3);
@@ -377,13 +449,17 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 #componentFilter { height: 26px; padding: 2px 6px; font-size: var(--fs-sm); }
 #componentFilter::placeholder { color: var(--muted); }
 
-/* Hardware table: scrollable by touch/keyboard if ever needed, scrollbar hidden, names in full */
+/* Hardware table: fixed max-height from the box space (5 rows), visible scrollbar
+   when not all entries fit; focusable so keyboard can scroll it, names in full. */
 .component-table-wrap {
-  max-height: 170px; overflow-x: auto; overflow-y: auto;
+  max-height: 132px; overflow-x: auto; overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-md);
-  scrollbar-width: none;
+  scrollbar-width: thin; scrollbar-color: var(--accent-dim) var(--surface2);
 }
-.component-table-wrap::-webkit-scrollbar { display: none; }
+.component-table-wrap::-webkit-scrollbar { width: 8px; height: 8px; }
+.component-table-wrap::-webkit-scrollbar-track { background: var(--surface2); }
+.component-table-wrap::-webkit-scrollbar-thumb { background: var(--accent-dim); border-radius: 4px; }
+.component-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .component-table { width: 100%; border-collapse: collapse; table-layout: auto; font-size: var(--fs-md); }
 .component-table col.col-check { width: 26px; }
 .component-table col.col-name { width: calc(var(--hw-name-ch, 22) * 1ch + 16px); }
@@ -401,11 +477,45 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .component-model, .component-role { color: var(--muted); }
 .component-role { text-transform: capitalize; }
 .component-phase { color: var(--muted); font-size: var(--fs-xs); }
-.selected-line { font-size: var(--fs-sm); margin: 0; }
-.selected-line .btn { margin-left: var(--s-2); }
+.selected-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); margin: 0; }
+.selected-label { color: var(--muted); }
+.build-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; }
+.build-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px;
+  border: 1px solid var(--accent-dim); border-radius: var(--radius-pill);
+  background: var(--drag-bg); color: var(--text); font-size: var(--fs-xs); max-width: 100%;
+}
+.build-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.build-chip-part { color: var(--muted); white-space: nowrap; }
+.chip-x {
+  width: 18px; height: 18px; padding: 0; flex: none; border: 0; border-radius: 50%;
+  background: transparent; color: var(--muted); cursor: pointer; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 13px;
+}
+.chip-x:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.chip-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .session-record .field-note { margin: 0; }
 .build-preview { padding: var(--s-3) var(--s-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; min-height: 34px; }
 .build-preview div + div { margin-top: 1px; }
+
+/* Data group: Monitor (1), Export (2), Debugging (3) move as one grid.
+   Collapses 3 -> 2 (Monitor spans both rows) -> 1 column by its own container width. */
+.data-grid { grid-template-columns: minmax(0, 1.6fr) minmax(230px, 1fr) minmax(230px, 1fr); grid-template-areas: "monitor export debug"; }
+.area-monitor { grid-area: monitor; }
+.area-export { grid-area: export; }
+.area-debug { grid-area: debug; }
+@container data (max-width: 999px) {
+  .data-grid {
+    grid-template-columns: minmax(0, 1.7fr) minmax(250px, 1fr);
+    grid-template-areas: "monitor export" "monitor debug";
+  }
+}
+@container data (max-width: 679px) {
+  .data-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "monitor" "export" "debug";
+  }
+}
 
 /* Monitor */
 .monitor-fields { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; }
@@ -465,14 +575,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   .component-table col.col-role { width: 0; }
   .component-role { display: none; }
 }
-@media (max-width: 860px) {
-  .session-layout { grid-template-columns: minmax(0, .95fr) minmax(0, 1fr); }
-  .hardware-stack { grid-column: 1 / -1; }
-}
 @media (max-width: 820px) {
-  .bottom-grid { grid-template-columns: 1fr; }
-  .flash-board { grid-template-columns: 1fr; }
-  .board-block + .board-block { border-left: 0; border-top: 1px solid var(--border); }
   #traceChart { height: 120px; }
 }
 @media (max-width: 660px) {
@@ -494,7 +597,6 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   .brand h1 span { display: none; }
   .panel > summary { padding: var(--s-3); }
   .panel-body { padding: var(--s-3); }
-  .session-layout { grid-template-columns: 1fr; }
   .monitor-fields .field, .monitor-fields .test-field {
     width: 100%; padding-right: 0; grid-template-columns: min-content minmax(0, 1fr);
   }
@@ -526,6 +628,8 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   input, select { min-height: 38px; }
   .devtable input[type="radio"] { width: 20px; height: 20px; }
   .output-tools .btn { min-height: 32px; }
+  .chip-x { width: 30px; height: 30px; font-size: 16px; }
+  .build-chip { padding-left: 10px; }
 }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }

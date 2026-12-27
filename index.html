@@ -68,40 +68,16 @@
 <main>
 <div class="cards">
   <details class="panel" id="flash" open>
-    <summary><span class="panel-title help-label" data-help="Bring your own .bin — connect, check, flash, verify.">Firmware</span></summary>
-    <div class="panel-body">
+    <summary><span class="panel-title help-label" data-help="Bring your own .bin — drop a file, connect, check, then flash.">Firmware</span></summary>
+    <div class="panel-body group group-firmware">
       <div class="prep" id="connectPrep">
-        <span class="prep-text"><strong>Download mode:</strong> hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port.</span>
+        <span class="prep-text"><strong>Steps:</strong> put the board in download mode, press <em>Connect + identify device</em>, then pick a <code>.bin</code> and flash.</span>
         <span class="prep-mock" id="prepMock" hidden><strong>Mock mode:</strong> simulated Feather, no hardware. Files are marked <code>-mock</code>. Press <em>Connect + identify device</em> to add the mock device.</span>
         <button class="help" type="button" aria-label="About transport mode" data-help="Connect + identify talks to a real Feather over WebSerial. Mock is a test mode: it simulates everything, no hardware, files marked -mock.">?</button>
       </div>
 
-      <div class="flash-board">
-        <div class="board-block">
-          <div class="board-head">
-            <span class="board-title">Connected devices</span>
-            <span class="pill pill-muted" id="devCount">0</span>
-          </div>
-          <div class="board-body">
-            <div class="connect-row">
-              <button id="connectBtn" class="btn btn-primary" type="button" data-help="Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port."><span class="btn-label">Connect + identify device</span></button>
-              <button id="mockBtn" class="btn" type="button" aria-pressed="false" data-help="Mock test mode: simulates the Feather and the full flash/measure/export flow with no hardware. Files are marked -mock."><span class="btn-label">Mock</span></button>
-              <span class="pill pill-mock" id="mockNote" hidden>MOCK — simulated, files marked -mock</span>
-            </div>
-            <div class="table-wrap">
-              <table class="devtable">
-                <colgroup><col class="col-use"><col class="col-dev"><col class="col-port"><col class="col-mac"><col class="col-check"><col class="col-x"></colgroup>
-                <thead>
-                  <tr><th class="col-use">Use</th><th>Device</th><th>Port</th><th>Chip MAC <button class="help" type="button" aria-label="About chip MAC" data-help="Read from the chip over serial when you connect. There is no stored expected address — compare it only with your own board notes if you keep them.">?</button></th><th>Flash check <button class="help" type="button" aria-label="About flash check" data-help="After a flash, the page listens on the serial port for up to 5 seconds for the firmware boot banner. The port can re-enumerate after reset, so a missing banner is advisory, not proof the flash failed. esptool-js checks the written bytes with MD5 during the flash.">?</button></th><th><span class="sr-only">Disconnect</span></th></tr>
-                </thead>
-                <tbody id="devRows"></tbody>
-              </table>
-            </div>
-            <p class="empty" id="devEmpty">No device connected.</p>
-          </div>
-        </div>
-
-        <div class="board-block">
+      <div class="group-grid firmware-grid" id="firmwareGrid">
+        <section class="board-block area-image">
           <div class="board-head">
             <span class="board-title">Select Firmware Image</span>
           </div>
@@ -128,7 +104,41 @@
             </div>
             <button id="cancelFlashBtn" class="btn btn-ghost" type="button" disabled hidden>Cancel</button>
           </div>
-        </div>
+        </section>
+
+        <section class="board-block area-devices">
+          <div class="board-head">
+            <span class="board-title">Connected devices</span>
+            <span class="pill pill-muted" id="devCount">0</span>
+          </div>
+          <div class="board-body">
+            <div class="connect-row">
+              <button id="connectBtn" class="btn btn-primary" type="button" data-help="Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click here and pick its USB serial port."><span class="btn-label">Connect + identify device</span></button>
+              <button id="mockBtn" class="btn" type="button" aria-pressed="false" data-help="Mock test mode: simulates the Feather and the full flash/measure/export flow with no hardware. Files are marked -mock."><span class="btn-label">Mock</span></button>
+              <span class="pill pill-mock" id="mockNote" hidden>MOCK — simulated, files marked -mock</span>
+            </div>
+            <div class="table-wrap">
+              <table class="devtable">
+                <colgroup><col class="col-use"><col class="col-dev"><col class="col-port"><col class="col-mac"><col class="col-check"><col class="col-x"></colgroup>
+                <thead>
+                  <tr><th class="col-use">Use</th><th>Device</th><th>Port</th><th>Chip MAC <button class="help" type="button" aria-label="About chip MAC" data-help="Read from the chip over serial when you connect. There is no stored expected address — compare it only with your own board notes if you keep them.">?</button></th><th>Flash check <button class="help" type="button" aria-label="About flash check" data-help="After a flash, the page listens on the serial port for up to 5 seconds for the firmware boot banner. The port can re-enumerate after reset, so a missing banner is advisory, not proof the flash failed. esptool-js checks the written bytes with MD5 during the flash.">?</button></th><th><span class="sr-only">Disconnect</span></th></tr>
+                </thead>
+                <tbody id="devRows"></tbody>
+              </table>
+            </div>
+            <p class="empty" id="devEmpty">No device connected.</p>
+          </div>
+        </section>
+
+        <section class="board-block area-info" aria-label="Download mode">
+          <div class="board-head">
+            <span class="board-title">Download mode</span>
+          </div>
+          <div class="board-body">
+            <p class="mode-info-text">Hold <kbd>BOOT</kbd>, tap <kbd>RESET</kbd>, release <kbd>BOOT</kbd>. Then press <em>Connect + identify device</em> and pick the USB serial port.</p>
+            <p class="field-note" id="infoMockNote" hidden>Mock mode: no board or download mode is needed.</p>
+          </div>
+        </section>
       </div>
 
       <p class="field-note target-line" id="flashTarget">Target: none — connect a device first.</p>
@@ -146,99 +156,104 @@
   </details>
 
   <details class="panel" id="session" open>
-    <summary><span class="panel-title help-label" data-help="Identity that travels with every row.">Session</span></summary>
-    <div class="panel-body session-layout">
-      <div class="session-fields" aria-label="Session fields">
-        <h3 class="subsection-title">Identity</h3>
-        <label><span>Date</span><input id="s-date" type="date"></label>
-        <label><span>Host</span><input id="s-host" placeholder="e.g. mac-studio" autocomplete="off"></label>
-        <label><span>Port</span><input id="s-port" placeholder="/dev/cu.usbmodem…" autocomplete="off"></label>
-        <label><span>Transport</span><select id="s-transport" aria-label="Transport">
-          <option value="USB serial">USB serial</option>
-          <option value="BLE MIDI">BLE MIDI</option>
-          <option value="Wi-Fi LAN RTP">Wi-Fi LAN RTP</option>
-          <option value="Mock">Mock</option>
-        </select></label>
-        <label><span>Endpoint</span><input id="s-endpoint" placeholder="e.g. /dev/cu.usbmodem… or USB 303a:1001" autocomplete="off"></label>
-        <label><span>Commit</span><input id="s-commit" placeholder="short sha" autocomplete="off"></label>
-        <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
-        <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
-      </div>
-      <div class="session-record">
-        <h3 class="subsection-title">Record</h3>
-        <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
-        <p class="field-note stack-id">Canonical: <code id="buildIdText">—</code><br>Alias: <code id="buildAliasText">—</code></p>
-        <label class="operator-note"><span>Operator note <button class="help" type="button" aria-label="About operator note" data-help="Optional free-text note about this session. It is saved in the session JSON only — it does not go into the session CSV rows.">?</button></span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
-        <p class="field-note field-note-last">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code> · JSON: <code id="sessionJsonFile">—</code><br>Transport: <code id="sessionTransport">—</code> · Endpoint: <code id="sessionEndpoint">—</code></p>
-        <p class="field-note unreported-note" id="unreportedNote" hidden></p>
-      </div>
-      <div class="hardware-stack">
-        <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the owned custom-controller BOM parts (BOM-2026-11-28.md). Deferred candidates are listed in docs/alternatives.md, not here. Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
-        <label class="search-row">
-          <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <span class="sr-only">Search</span>
-          <input id="componentFilter" type="search" placeholder="Search name, model, role" aria-label="Search build components by name, model, or role" autocomplete="off">
-        </label>
-        <div class="component-table-wrap"><table class="component-table" aria-label="Build components"><colgroup><col class="col-check"><col class="col-name"><col class="col-model"><col class="col-role"></colgroup><tbody id="buildComponents"></tbody></table></div>
-        <p class="selected-line">Selected: <span id="selectedComponents">none</span> <button id="clearComponentsBtn" class="btn btn-small btn-ghost" type="button" hidden>Clear all ×</button></p>
+    <summary><span class="panel-title help-label" data-help="Hardware build, identity and record that travel with every row.">Session</span></summary>
+    <div class="panel-body group group-session">
+      <div class="group-grid session-grid" id="sessionGrid">
+        <section class="hardware-stack area-hardware">
+          <h3 class="subsection-title">Hardware build <button class="help" type="button" aria-label="About hardware build" data-help="Pick the sensors and boards in this build from the owned custom-controller BOM parts (BOM-2026-11-28.md). Deferred candidates are listed in docs/alternatives.md, not here. Click rows to toggle parts. The canonical stack id is the picked components sorted by model/name and joined with + (for example HW-5483+6413); the alias is a friendly label only and never overwrites it. Old CFG-001/002/003 sessions load as alias + A1/A2.">?</button></h3>
+          <label class="search-row">
+            <svg class="search-icon" width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <span class="sr-only">Search</span>
+            <input id="componentFilter" type="search" placeholder="Search name, model, role" aria-label="Search build components by name, model, or role" autocomplete="off">
+          </label>
+          <div class="component-table-wrap" tabindex="0" role="group" aria-label="Build components — scroll for more rows">
+            <table class="component-table" aria-label="Build components"><colgroup><col class="col-check"><col class="col-name"><col class="col-model"><col class="col-role"></colgroup><tbody id="buildComponents"></tbody></table>
+          </div>
+          <div class="selected-line"><span class="selected-label">Selected:</span> <span class="build-chips" id="selectedComponents">none</span> <button id="clearComponentsBtn" class="btn btn-small btn-ghost" type="button" hidden>Clear all ×</button></div>
+        </section>
+
+        <div class="session-fields area-identity" id="identityFields" aria-label="Session fields">
+          <h3 class="subsection-title">Identity</h3>
+          <label><span>Date</span><input id="s-date" type="date"></label>
+          <label><span>Host</span><input id="s-host" placeholder="e.g. mac-studio" autocomplete="off"></label>
+          <label><span>Port</span><input id="s-port" placeholder="/dev/cu.usbmodem…" autocomplete="off"></label>
+          <label><span>Transport</span><select id="s-transport" aria-label="Transport">
+            <option value="USB serial">USB serial</option>
+            <option value="BLE MIDI">BLE MIDI</option>
+            <option value="Wi-Fi LAN RTP">Wi-Fi LAN RTP</option>
+            <option value="Mock">Mock</option>
+          </select></label>
+          <label><span>Endpoint</span><input id="s-endpoint" placeholder="e.g. /dev/cu.usbmodem… or USB 303a:1001" autocomplete="off"></label>
+          <label><span>Commit</span><input id="s-commit" placeholder="short sha" autocomplete="off"></label>
+          <label><span>PlatformIO core</span><input id="s-pio" placeholder="6.2.0" autocomplete="off"></label>
+          <label><span>espressif32 platform</span><input id="s-platform" placeholder="9.0.0" autocomplete="off"></label>
+        </div>
+
+        <div class="session-record area-record" id="recordFields">
+          <h3 class="subsection-title">Record <button class="help warn-help" id="unreportedNote" type="button" aria-label="About unreported identity fields" hidden><svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M8 1.7 15 14H1L8 1.7Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 6v3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="8" cy="11.5" r=".9" fill="currentColor"/></svg></button></h3>
+          <label class="build-custom"><span class="help-label" data-help="Friendly label only — never overwrites the canonical stack id.">Build alias</span><input id="s-build-custom" placeholder="e.g. tube-300 bench rig" autocomplete="off"></label>
+          <p class="field-note stack-id">Canonical: <code id="buildIdText">—</code><br>Alias: <code id="buildAliasText">—</code></p>
+          <label class="operator-note"><span>Operator note <button class="help" type="button" aria-label="About operator note" data-help="Optional free-text note about this session. It is saved in the session JSON only — it does not go into the session CSV rows.">?</button></span><input id="s-note" placeholder="anything about this session (optional)" autocomplete="off"></label>
+          <p class="field-note field-note-last">Session id: <code id="sessionId">—</code><br>File: <code id="sessionFile">—</code> · JSON: <code id="sessionJsonFile">—</code><br>Transport: <code id="sessionTransport">—</code> · Endpoint: <code id="sessionEndpoint">—</code></p>
+        </div>
       </div>
     </div>
   </details>
 
-  <div class="bottom-grid">
-    <details class="panel" id="measure" open>
-      <summary><span class="panel-title help-label" data-help="M-02 at-rest null + M-03 gentle breath.">Monitor</span><button class="help panel-help" id="measureNotesHelp" type="button" aria-label="Monitor notes and accepted serial formats" data-help="Re-zero runs automatically at the start (also Boot button, or z over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release. Accepted serial CSV: SEN-01 t_ms,pa (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run stopped before 80% of its duration, is a fail — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.">?</button></summary>
-      <div class="panel-body">
-        <div class="monitor-fields">
-          <label class="field test-field"><span>Test</span>
-            <select id="m-test" aria-label="Test">
-              <option value="M-02">M-02 · at-rest null (60 s)</option>
-              <option value="M-03">M-03 · gentle breath (~10 s)</option>
-            </select>
-          </label>
-          <label class="field"><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="60"></label>
-          <label class="field"><span>Tube (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
-          <label class="field"><span class="help-label" data-help="Bleed/vent setting recorded for this run. 0 = sealed. Record the valve opening in the units your rig uses; printed-slot dimensions vary by variant.">Vent</span><input id="m-vent" type="number" min="0" value="0"></label>
-          <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Actual rate is measured from row timestamps; a gap over 10% is flagged so a misconfigured sensor rate cannot hide.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
-        </div>
-        <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">80</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
-        <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
-        <div class="measure-controls">
-          <div class="actions measure-actions">
-            <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
-            <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
-            <span id="measureState" class="pill pill-muted">idle</span>
+  <div class="group group-data">
+    <div class="group-grid data-grid" id="dataGrid">
+      <details class="panel area-monitor" id="measure" open>
+        <summary><span class="panel-title help-label" data-help="M-02 at-rest null + M-03 gentle breath.">Monitor</span><button class="help panel-help" id="measureNotesHelp" type="button" aria-label="Monitor notes and accepted serial formats" data-help="Re-zero runs automatically at the start (also Boot button, or z over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release. Accepted serial CSV: SEN-01 t_ms,pa (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run shorter than the selected protocol duration, is a fail — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.">?</button></summary>
+        <div class="panel-body">
+          <div class="monitor-fields">
+            <label class="field test-field"><span>Test</span>
+              <select id="m-test" aria-label="Test">
+                <option value="M-02">M-02 · at-rest null (60 s)</option>
+                <option value="M-03">M-03 · gentle breath (~10 s)</option>
+              </select>
+            </label>
+            <label class="field"><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="60"></label>
+            <label class="field"><span>Tube (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
+            <label class="field"><span class="help-label" data-help="Bleed/vent setting recorded for this run. 0 = sealed. Record the valve opening in the units your rig uses; printed-slot dimensions vary by variant.">Vent</span><input id="m-vent" type="number" min="0" value="0"></label>
+            <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Actual rate is measured from row timestamps; a gap over 10% is flagged so a misconfigured sensor rate cannot hide.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
           </div>
-          <div class="live" aria-label="Live measurement values">
-            <span>Δp <strong id="liveDelta">—</strong> hPa</span>
-            <span>CC <strong id="liveCc">—</strong></span>
-            <span>samples <strong id="liveN">0</strong></span>
-            <span>elapsed <strong id="liveT">0.0 s</strong></span>
+          <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">80</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
+          <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
+          <div class="measure-controls">
+            <div class="actions measure-actions">
+              <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>
+              <button id="stopMeasureBtn" class="btn btn-ghost" type="button" disabled>Stop</button>
+              <span id="measureState" class="pill pill-muted">idle</span>
+            </div>
+            <div class="live" aria-label="Live measurement values">
+              <span>Δp <strong id="liveDelta">—</strong> hPa</span>
+              <span>CC <strong id="liveCc">—</strong></span>
+              <span>samples <strong id="liveN">0</strong></span>
+              <span>elapsed <strong id="liveT">0.0 s</strong></span>
+            </div>
           </div>
+          <canvas id="traceChart" width="860" height="180" role="img" aria-label="Live pressure trace">Live pressure trace chart</canvas>
+          <dl class="bininfo metrics" id="metrics" hidden>
+            <div><dt>Verdict</dt><dd id="mVerdict">—</dd></div>
+            <div><dt>Peak-to-peak</dt><dd id="mP2p">—</dd></div>
+            <div><dt>Mean / stdev</dt><dd id="mMean">—</dd></div>
+            <div><dt>Peak delta / CC max</dt><dd id="mPeak">—</dd></div>
+            <div><dt>Rise / fall</dt><dd id="mRise">—</dd></div>
+            <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
+            <div><dt>Expected vs actual rate</dt><dd id="mRateCheck">—</dd></div>
+            <div class="wide" id="mVerdictReasonRow" hidden><dt>Verdict reason</dt><dd id="mVerdictReason">—</dd></div>
+          </dl>
         </div>
-        <canvas id="traceChart" width="860" height="180" role="img" aria-label="Live pressure trace">Live pressure trace chart</canvas>
-        <dl class="bininfo metrics" id="metrics" hidden>
-          <div><dt>Verdict</dt><dd id="mVerdict">—</dd></div>
-          <div><dt>Peak-to-peak</dt><dd id="mP2p">—</dd></div>
-          <div><dt>Mean / stdev</dt><dd id="mMean">—</dd></div>
-          <div><dt>Peak delta / CC max</dt><dd id="mPeak">—</dd></div>
-          <div><dt>Rise / fall</dt><dd id="mRise">—</dd></div>
-          <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
-          <div><dt>Expected vs actual rate</dt><dd id="mRateCheck">—</dd></div>
-          <div class="wide" id="mVerdictReasonRow" hidden><dt>Verdict reason</dt><dd id="mVerdictReason">—</dd></div>
-        </dl>
-      </div>
-    </details>
+      </details>
 
-    <div class="side-stack">
-      <details class="panel" id="export" open>
+      <details class="panel area-export" id="export" open>
         <summary><span class="panel-title help-label" data-help="One session, one file — the record, not the workbook.">Export</span></summary>
         <div class="panel-body">
           <p class="sr-only" id="exportHint" aria-live="polite"></p>
           <div class="output-wrap export-output">
             <div class="build-preview" id="exportBuildPreview"></div>
             <div class="panel-tools output-tools">
-              <button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy CSV to clipboard once the prerequisites are met."><span class="btn-label">Copy CSV</span></button>
+              <button id="copyCsvBtn" class="btn copy-btn" type="button" aria-disabled="true" aria-label="Copy session CSV" data-help="Copy the session CSV text to the clipboard once the prerequisites are met."><svg class="copy-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4.5" y="4.5" width="8.5" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11.5V2.8c0-.7.6-1.3 1.3-1.3H10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="btn-label">Copy</span></button>
             </div>
           </div>
           <div class="actions export-actions">
@@ -250,19 +265,19 @@
                 <button id="dlJsonBtn" class="btn" type="button" role="menuitem" aria-disabled="true" data-help="Download JSON once the prerequisites are met."><span class="btn-label">JSON</span></button>
               </span>
             </span>
-            <button class="help" id="exportHelpBtn" type="button" aria-label="Export file notes" data-help="Session CSV is the long-format result file (schema v3, 24 columns): one row per metric, identity on every row (including transport and endpoint), an explicit unreported flag column, verdict reasons, and the picked BOM components as names + Adafruit model in the components column, separated by semicolons (never bare BOM codes). The trace CSV is the raw samples. The JSON session records its own filename (json_file) and the same identity. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
+            <button class="help" id="exportHelpBtn" type="button" aria-label="Export file notes" data-help="The clipboard icon button copies the session CSV text to the clipboard; hover over it and it expands to show Copy. Session CSV is the long-format result file (schema v3, 24 columns): one row per metric, identity on every row (including transport and endpoint), an explicit unreported flag column, verdict reasons, and the picked BOM components as names + Adafruit model in the components column, separated by semicolons (never bare BOM codes). The trace CSV is the raw samples. The JSON session records its own filename (json_file) and the same identity. The workbook is derived from these files and never overwrites them. Save the session CSV into the OneDrive/SharePoint results folder; Power Query pulls the whole folder. Struck sessions move to results-struck/ with a reason in the catalogue; misfires are deleted outright. The page never deletes anything.">?</button>
           </div>
         </div>
       </details>
 
-      <details class="panel log-panel" id="logPanel" open aria-label="Debugging">
-        <summary><span class="panel-title help-label" data-help="Serial and page diagnostics. Drag the bottom-right corner to resize.">Debugging</span></summary>
+      <details class="panel log-panel area-debug" id="logPanel" open aria-label="Debugging">
+        <summary><span class="panel-title help-label" data-help="Serial and page diagnostics. Drag the bottom-right corner to resize. The clipboard icon button copies the full log text; hover over it and it expands to show Copy.">Debugging</span></summary>
         <div class="panel-body">
           <span id="srStatus" class="sr-only" role="status" aria-live="polite"></span>
           <div class="output-wrap log-output">
             <pre id="log" class="log"></pre>
             <div class="panel-tools output-tools">
-              <button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log"><span class="btn-label">Copy log</span></button>
+              <button id="copyLogBtn" class="btn copy-btn" type="button" aria-label="Copy log" data-help="Copy the full Debugging log text to the clipboard."><svg class="copy-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4.5" y="4.5" width="8.5" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11.5V2.8c0-.7.6-1.3 1.3-1.3H10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="btn-label">Copy</span></button>
               <button id="clearLogBtn" class="btn btn-small btn-danger-ghost" type="button">Clear</button>
             </div>
           </div>
