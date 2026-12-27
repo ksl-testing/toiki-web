@@ -1387,3 +1387,323 @@ truncation or overlap, and the chart backing size.
   under `/tmp/pw` (outside the repo); no project files or dependencies were
   added. The local Python server used for local checks is stopped after the
   pass.
+
+## Round 6 — 2026-12-27: 3 columns at 900 px, Setup Help interim row, shared column tracks, placeholder fixes
+
+Kai saw the pass-5 preview and a second harness reviewed it (review frozen at
+`f307cd6`). Pass 6 answers items 1–8 on `ui/device-confirm-stack-alt`, preview
+only: no merge, no PR, `main` and production untouched.
+
+### A. Three columns at 900 px (half screen) in every section
+
+**Feedback:** pass 5 only gave 3 columns at 1200 px and wider. Kai wants every
+main section in the 3-column layout at about 900 px where the cards fit, and
+collapse lower only when they truly cannot fit. The review saw Session at
+900 px as Hardware build full row + Identity and Record; Kai believes Session
+is right, so Device, Session and Data must be consistent with each other at
+900. Check against the 900 px screenshots in `docs/ui-review-alt`.
+
+**Decision / change:** every section grid now takes its columns from one shared
+rule, `.group-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr)
+minmax(0, 1fr) }` (left / middle / right), with per-section
+`grid-template-areas`. All three sections use the same viewport triggers:
+
+| Viewport | Layout in all three sections |
+|---|---|
+| 900 px and wider | 3 columns: 1fr : 1.2fr : 1fr |
+| 700–899 px (interim) | 2 tracks 1fr : 1.2fr; cards 1 + 2 share the row, card 3 on its own full-width row |
+| Below 700 px | 1 column; every card is a row |
+
+Measured card widths (card / body inner) and left edges, deployed preview:
+
+| Width | Left column | Middle column | Right column | Card left edges |
+|---|---|---|---|---|
+| 1240 | 369.4 / 351.4 | 443.3 / 425.3 | 369.4 / 351.4 | 19 / 398.4 / 851.6 (all three sections) |
+| 1200 | 356.9 / 338.9 | 428.3 / 410.3 | 356.9 / 338.9 | 19 / 385.9 / 824.1 (all three sections) |
+| 900 | 263.1 / 245.1 | 315.8 / 297.8 | 263.1 / 245.1 | 19 / 292.1 / 617.9 (all three sections) |
+
+At 900 px (deployed): Firmware card `19/263.1`, Device card `292.1/315.8`,
+Setup Help `617.9/263.1`; Hardware build `19/263.1`, Identity `292.1/315.8`,
+Record `617.9/263.1`, Session notes `19/862`; Monitor `19/263.1`, Export
+`292.1/315.8`, Debugging `617.9/263.1`. Top and bottom edges are equal within
+each row (Firmware/Device/Setup Help 112.5–296.9; Hardware/Identity/Record
+350.4–632.4; Monitor/Export/Debugging 767.9–1289.3). This is the same
+structure the review saw in Session in pass 5, now in all three sections and
+with columns that line up across sections.
+
+**Why 900 px is the 3 → 2 trigger:** 900 px is Kai's half-screen target. Below
+it the shared tracks squeeze Record's card under its 236 px threshold (right
+card 231.9 px at 800 px → body 213.9 px), so the interim layout starts at
+899 px. The 1-column layout stays at 699 px.
+
+**Rejected — equal thirds (1fr : 1fr : 1fr):** at 900 px each card would be
+280.7 px, body 262.7 px. Identity needs label 131 px + gap 8 px + floor
+142 px = 281 px, so every Identity field would drop to two lines at 900 px.
+The 1.2fr middle column gives Identity 297.8 px body at 900 px (measured
+`is-stacked: false`), and Record 245.1 px body against its 236 px threshold
+(measured `is-stacked: false`).
+
+### B. Interim layout, 700–899 px
+
+**Feedback:** where a 1-then-2 layout is still needed, the Device card with its
+own full-width row must be Setup Help, not Firmware; Firmware image and
+Device share the row. Keep Session and Data interim rules consistent.
+
+**Decision / change (identical at all three sections):**
+
+- Firmware: `"image devices" / "help help"` — Firmware + Device in row 1,
+  Setup Help full width in row 2.
+- Session: `"hardware identity" / "record record" / "notes notes"` —
+  Hardware build + Identity in row 1, Record full width in row 2, Session
+  notes full width in row 3.
+- Data: `"monitor export" / "debug debug"` — Monitor + Export in row 1,
+  Debugging full width in row 2.
+
+Measured (deployed): at 880 px cards `378.2/453.8` + full-width `842`;
+760 px `323.6/388.4` + `722`; 700 px `296.4/355.6` + `662`. Setup Help, Record
+and Debugging each start a new row at the left edge (`x = 19`) and span the
+full group width in every interim width. Firmware/Device button bottoms are
+equal in row 1 (270.4 px at 880/760/700). Below 700 px (699 measured) every
+card is one 661 px row.
+
+### C. Shared column widths
+
+**Feedback:** the left column of each section must have the same width, the
+middle column the same width and the right column the same width; the sections
+must line up vertically on column edges. One shared column template or equal
+tracks, not per-section proportions. Setup Help may stay the widest only if
+that does not break the shared tracks.
+
+**Decision:** one shared template on `.group-grid` as above; no per-section
+`grid-template-columns`. **Setup Help is not the widest card** — it sits in
+the right column, and keeping it widest would mean a wider right column for
+Record and Debugging too, which they do not need and which would take width
+from the middle column. Shared tracks win, as Kai specified. Setup Help is the
+same width as Firmware/Record/Debugging at 3 columns and becomes the widest
+card in the interim layout (full-width row). The round-5 per-section
+proportions (1 : 1.5 : 1.55 and others) were removed.
+
+Evidence: computed `grid-template-columns` is `263.125px 315.75px 263.125px`
+in all three grids at 900 px (selftest) and matches the card widths in the
+table in A at 1240/1200/900. Column left edges across Firmware, Session and
+Data are identical at each width (19 / 398.4 / 851.6 at 1240; 19 / 385.9 /
+824.1 at 1200; 19 / 292.1 / 617.9 at 900).
+
+### D. Placeholder clipping
+
+**Feedback:** the Endpoint placeholder clips at 900 and 390 px, and the
+Operator note placeholder clips at 390 px. Shorten the placeholders and move
+the full examples into the `(?)` help; keep the column floor logic.
+
+**Decision / change:**
+
+- Endpoint placeholder `e.g. /dev/cu.usbmodem… or USB 303a:1001` (285 px at
+  12.5 px) → `/dev/cu.usbmodem` (124 px). Added a visible `(?)` button in the
+  Endpoint label (`#endpointHelp`); its help text follows the Transport and
+  carries the full example: "Endpoint for USB serial, for example
+  /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used;
+  if that is also empty, endpoint is recorded as unreported."
+- BLE MIDI placeholder `BLE device name or address` (184 px) → `BLE name or
+  address` (124 px); help adds the example `Toiki-01`. Wi-Fi LAN RTP
+  placeholder `host:port (e.g. 192.168.1.20:5000)` (220 px) → `host:port`
+  (55 px); help adds the example `192.168.1.20:5000`.
+- Operator note placeholder `anything about this session (optional)` (246 px)
+  → `Optional session note` (141 px); help now reads "Optional free-text note
+  about this session (anything you want to record). It is saved in the session
+  JSON only — it does not go into the session CSV rows."
+- Column floor logic unchanged: Identity floor 142 px, stack threshold 281 px;
+  Record floor 158 px, threshold 236 px. At 900 px the Identity input is
+  162.8 px wide (149 px text area).
+
+Measured placeholder text width vs input text area (canvas, input font):
+
+| Width | Endpoint | Port | Operator note |
+|---|---|---|---|
+| 1240 | 124 / 276 | 137 / 276 | 141 / 1054 |
+| 1200 | 124 / 261 | 137 / 261 | 141 / 1014 |
+| 1100 | 124 / 224 | 137 / 224 | 141 / 914 |
+| 900 | 124 / 149 | 137 / 149 | 141 / 714 |
+| 880 | 124 / 287 | 137 / 287 | 141 / 694 |
+| 700 | 124 / 189 | 137 / 189 | 141 / 514 |
+| 699 | 124 / 494 | 137 / 494 | 141 / 513 |
+| 390 | 124 / 197 | 137 / 197 | 141 / 216 |
+
+No placeholder clips at any measured width. The Port placeholder
+`/dev/cu.usbmodem…` (137 px) was left as it is: it still fits the 149 px
+text area at 900 px. Rejected: keeping the long Endpoint text in the narrower
+input (285 px vs 149 px), and relying only on the input's hover help without
+a visible `(?)`.
+
+**Selftest added:** Endpoint and Operator note placeholders fit their inputs,
+the Endpoint placeholder is the short form, and `#endpointHelp` carries the
+USB 303a:1001 example and the Operator note help carries "anything you want to
+record".
+
+### E. Review findings checked (Kai's open decisions not changed)
+
+- **Hardware table height (open; left at 132 px).** Six rows, `max-height:
+  132px` unchanged; 170 px is not applied because Kai has not decided. The
+  scrollbar is now clearly visible in CSS: `scrollbar-width: auto`,
+  `scrollbar-color: accent surface2`, webkit scrollbar 12 px wide with an
+  accent thumb and a bordered track (was thin, dim, 8 px). Rows visible at
+  rest, deployed: 5 at 1240/1200/1100/880/760/699/390 px; 3 at 900 and 700 px
+  (and 1000 px locally) because rows wrap there. The sixth part (LSM6DSOW tilt
+  IMU, Adafruit 6573) is still below the fold at rest and reachable by one
+  scroll or Tab (selftest keyboard and mouse scroll checks pass).
+- **New finding from the shared tracks:** with the Hardware card now 369.4 px
+  at 1240 (was 434–452 px), the four-column table (natural width 432 px) no
+  longer fits its 351.4 px body, and at 900 px the body is 245.1 px. The table
+  now uses fixed shared columns (24 px check, name auto, model 38 %) with
+  wrapping name/model cells; the role column is hidden and role text stays in
+  the row data and search. Measured: no horizontal scroll at any width
+  (`hScroll: false`); name and model cells never overflow their cells; rows
+  are single-line (24–24.5 px) at 1240/1200/1100/880/760/699/390 px and
+  two-line (41.5–42 px) at 900 and 700 px (and 1000 px locally). Rejected:
+  horizontal scroll (the round-4 selftest forbids it), hiding the model column
+  (loses the Adafruit SKU in the picker), and letting the Hardware column be
+  wider than the others (breaks shared widths).
+- **Record dead-space gap.** Populated lines stay bottom-justified (Kai's
+  round-5 request). In the shared template Identity and Record have the same
+  height, so the gap under the populated lines is 8 px — the body padding —
+  at every measured width (1240, 1200, 1100, 900, 880, 760, 700, 699, 390).
+  The review's large gap is gone at these widths. If the Record card is taller,
+  the lines stay at the bottom and that gap is accepted by design.
+- **900 px page height.** Removing the full-width rows at 900 px lowers the
+  full-page height: idle 1647 → 1342 px (−305), connected 2016 → 1615,
+  confirm 2130 → 1816, flashed 2025 → 1632, selftest 3589 → 3298. The
+  Monitor/Export/Debugging row is the tallest part at 900 px (521.4 px) because
+  Monitor fields are one per line below 1200 px and the chart is 241 px wide.
+- **Copy buttons hidden at rest.** Unchanged: icon-only, transparent with a
+  visible box, expand on hover/focus, always shown under `(hover: none)`. The
+  touch risk noted by the review remains until a real touch device is checked.
+- **Alias freshness.** The review's public text fetch was stale (pre-pass-5).
+  The alias now serves pass 6: deployment
+  `d9a6f999-5bad-4c27-abc7-3d84a896ceff` (short `d9a6f999`, commit
+  `2344cf65fec73f83680562281d6d81cb6bc9929b`, deploy success
+  `2026-12-27T05:27:16Z`) is aliased to
+  `ui-device-confirm-stack-alt.toiki-web.pages.dev`. Alias file hashes equal
+  local (`app.js` sha256 `ce7cd7091803a029…`, `styles.css`
+  `abe1410ce3487c14…`, `index.html` `e1a784e8f7ab5044…`) and the alias HTML
+  contains `id="endpointHelp"`.
+- **Merge.** Still blocked: preview only until real hardware runs and Kai
+  approves.
+
+### F. Rejected alternatives and pushback (summary)
+
+- Equal thirds at 900 px: rejected; Identity would stack (262.7 px body vs
+  281 px needed). Shared 1fr : 1.2fr : 1fr keeps Identity and Record single-line
+  at 900 px, measured.
+- Keeping Setup Help widest: rejected in favour of shared tracks (Kai's rule
+  when they conflict); Setup Help is full-width in the interim layout.
+- Round-5 interim (card 1 full width): replaced; Setup Help now takes the
+  full-width row, with Firmware + Device sharing row 1.
+- Per-section proportions: removed; one `.group-grid` template.
+- Hardware table: fixed columns with wrapping rows instead of horizontal
+  scroll or a removed model column; 132 px kept, scrollbar made prominent;
+  170 px not applied (Kai has not decided).
+- Placeholders: shorter text plus `(?)` help instead of letting text clip or
+  shrinking the input below the column floor.
+- Monitor fields: 1 column below 1200 px instead of 2 cramped columns in the
+  263–326 px-wide Monitor card (245–308 px body).
+
+### G. Selftest changes (93 → 95 tests)
+
+- Replaced "Setup Help is the widest of the three Device cards" with two
+  tests: (1) all three sections share one column template and line up on the
+  same vertical column edges (3 columns at 900 px, middle wider than
+  left/right, left = right); (2) Setup Help starts with the Download mode line
+  and names Select.
+- Collapse trigger test now checks the `(max-width: 899px)` and
+  `(max-width: 699px)` rules, the interim areas (`help help`, `record record`,
+  `debug debug`, cards 1 + 2 in the row), 3 columns at 900 px, and still no
+  `@container` rule.
+- Hardware table tests: visible full-width scrollbar (`scrollbar-width: auto`,
+  webkit 12 px rule), fixed shared columns with the role column hidden and
+  role text still in the search data, and search-field height against the
+  wrapped row height range. The old ch-based minimum-column test was removed
+  with the ch-based column widths.
+- Added the placeholder-fit and `(?)` help test (Endpoint, Operator note).
+- Other 90 tests unchanged.
+
+### H. Validation snapshot — round 6
+
+- `node --check app.js`: exit 0.
+- Selftest, local (`http://127.0.0.1:3001/?selftest=1`, temporary headless
+  Chromium outside the repo): **SELFTEST PASS, 95 PASS / 0 FAIL**.
+- Selftest, deployed preview
+  (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`):
+  **SELFTEST PASS, 95 PASS / 0 FAIL**.
+- Deployment for the code commit:
+  `d9a6f999-5bad-4c27-abc7-3d84a896ceff` (short `d9a6f999`, commit
+  `2344cf65fec73f83680562281d6d81cb6bc9929b`, deploy success
+  `2026-12-27T05:27:16Z`, alias
+  `ui-device-confirm-stack-alt.toiki-web.pages.dev`, URL
+  `https://d9a6f999.toiki-web.pages.dev`). Deployed `app.js`, `styles.css`,
+  `index.html` sha256 prefix match local. The docs/screenshots commit after it
+  is checked on the same alias after its own preview build.
+- Full Mock flow, local and deployed at 900 × 900: 0 dialogs, 0 page errors;
+  steps Mock → select parts → Select → `.bin` loaded → Flash with in-page
+  confirm → "Flash complete — boot banner seen. Reconnect + identify before
+  the next flash or backup." → M-02 1.6 s expected 50 **FAIL** duration → M-03
+  10 s expected 50 **PASS** (+0.0%) → M-02 expected 80 **FAIL** rate +
+  duration. Chips 3 (238/232/160 px; right edge 266/260/188 inside the 263 px
+  hardware card); Copy hover label 34 px / button 65 px, click copied the
+  session CSV; JSON schema 3, 5 export blobs, CSV 24 columns (deployed 59
+  lines, local 61 lines incl. header), verdict rows fail/pass/fail, trace
+  lines 83/500/76 (deployed) and 82/500/78 (local).
+- Overflow (deployed): `document.scrollWidth === clientWidth` at 1240, 1200,
+  1100, 900, 880, 760, 700, 699 and 390 px. Page heights: 1177 (1240, 1200),
+  1237 (1100), 1342 (900), 1770 (880), 1778 (760), 1795 (700), 2242 (699),
+  2341 (390).
+- Column alignment: see A (1240/1200/900 measured for all three sections).
+- Button bottoms (deployed): 1240 and 1200 idle `Backup = Flash = Select =
+  Mock = 270.4 px` (height 27.6); 1100, 900, 880, 760, 700 `270.4` (1100) and
+  `287.9` (900), `270.4` (880/760/700); at 699 and 390 (1 column) Firmware
+  buttons 249.6 / 321 differ from Device buttons 370 / 441.4 because the cards
+  are stacked; this is expected.
+- Hardware table: see E; scrollbar CSS `auto`, bar colours accent (rgb 138, 90,
+  16) on surface2 (rgb 237, 241, 246), 12 px webbar rule present.
+- Placeholders: see D; no clipping at any measured width.
+- Screenshots refreshed from the deployed pass-6 build in
+  `docs/ui-review-alt/` (full page, scrollY 0): `desktop-900-idle.png`
+  900 × 1342, `desktop-900-connected.png` 900 × 1615,
+  `desktop-900-confirm.png` 900 × 1816, `desktop-900-flashed.png` 900 × 1632,
+  `desktop-900-selftest.png` 900 × 3298, `mobile-390-idle.png` 390 × 2341,
+  `mobile-390-confirm.png` 390 × 3092, `mobile-390-flashed.png` 390 × 2935.
+  The 900 px idle, connected and 390 px idle screenshots were viewed: all
+  three sections show either 3 columns (900) or 1 column (390), Endpoint shows
+  the short placeholder with a `(?)` button, and the Operator note
+  placeholder is fully visible.
+
+### I. Unverified / open — round 6
+
+- Real hardware flash/backup and real CDC measurement were not exercised (no
+  board); all flow checks are mock.
+- Touch (`hover: none`, `pointer: coarse`): the copy buttons stay hidden at
+  rest on a mouse device; expansion, chip ×, table touch scroll and stacked
+  device cards were not observed on a real touch device.
+- BLE MIDI and Wi-Fi LAN RTP remain recorded identity fields only; no BLE or
+  RTP transport code exists.
+- Switchable USB modes: scoping note only, unverified, no firmware code.
+- Hardware table height decision (132 px vs 170 px) is Kai's; six rows are not
+  all visible at rest. At 900–1000 px and 700 px wrapped rows show 3 rows at
+  rest. The headless browser uses overlay scrollbars, so the 12 px accent
+  scrollbar was checked by CSS values, not seen on screen; check on a real
+  desktop browser.
+- Fonts: the headless Chromium font is wider than system UI fonts. Identity
+  fits one line at 900 px with 17 px to spare in the headless font (297.8 px
+  body vs 281 px threshold); a much wider font could still trigger the
+  two-line stack at 900 px by design.
+- Hardware table role column hidden at all widths; if the role must be visible
+  in the table, the shared tracks or the model column need a Kai decision.
+- Not tested with 3+ connected devices, long chips/features or a long
+  flash-check message in the narrower Device card (315.8 px at 900 px; stacked
+  device cards at ≤ 1199 px).
+- Device/Session/Data at widths between the measured ones and fractional
+  browser zoom were not tested.
+- BOM ids A4–A6 are still assigned in list order; correct them if the real BOM
+  differs.
+- Background: the temporary headless Chromium and its system libraries stay
+  under `/tmp/pw` (outside the repo); no project files or dependencies were
+  added. The local Python server used for local checks is stopped after the
+  pass.

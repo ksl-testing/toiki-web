@@ -98,7 +98,7 @@ answers `hello`, FW-08).
   would remove the scrollbar again; revisit if the owned list grows or Kai
   prefers no scroll for six rows.
 
-## Unified page-width grids, renamed sections and Session notes (2026-12-27, round 5)
+## Unified page-width grids, renamed sections and Session notes (2026-12-27, round 5; column triggers, column widths and Setup Help width superseded in round 6)
 
 - **One set of column triggers for all three sections.** Kai rejected the
   round-4 per-group container queries: each section collapsed at a different
@@ -146,6 +146,69 @@ answers `hello`, FW-08).
   then Duration/Tube and Vent/Data Rate in two columns with an 86 px label
   column (one column below 700 px). Live values are left-aligned with the
   fields and chart instead of being pushed to the right edge.
+
+## Shared 3-column template at 900 px, Setup Help interim row, picker and placeholder fixes (2026-12-27, round 6)
+
+- **3 columns at 900 px with one shared template.** All three sections use
+  the same columns at every width: `minmax(0, 1fr) minmax(0, 1.2fr)
+  minmax(0, 1fr)` (left / middle / right), so Firmware/Session/Data line up
+  on the same vertical column edges. 3 columns at ≥ 900 px (half screen);
+  700–899 px interim: cards 1 + 2 share the row and card 3 gets its own
+  full-width row — Setup Help (`image devices` / `help help`), Record
+  (`hardware identity` / `record record`, then `notes notes`), Debugging
+  (`monitor export` / `debug debug`); below 700 px every card is a row. Same
+  viewport triggers for all three sections, no `@container` rules. Rejected:
+  equal thirds (middle card 280.7 px → Identity body 262.7 px, below the
+  281 px floor, so every Identity field would stack at 900); the round-5
+  per-section proportions (columns did not line up); making Setup Help the
+  widest card (it is in the right column; making it widest would widen the
+  right column beyond Record's need and break the shared tracks). Setup Help
+  is therefore equal to Firmware/Record/Debugging in the 3-column layout and
+  full-width in the interim layout. The middle column is 20 % wider because
+  Identity needs the most room (label 131 px + gap 8 px + floor 142 px =
+  281 px; at 900 px it gets 297.8 px of body width).
+- **Why the 3 → 2 trigger is 900 px.** 900 px is Kai's half-screen target.
+  Below it the shared tracks squeeze Record's card under its 236 px threshold
+  (right card 231.9 px at 800 px → body 213.9 px), so the interim 2-track
+  layout (1fr : 1.2fr) starts at 899 px; the 1-column layout stays at 699 px.
+- **Placeholders and `(?)` help.** Endpoint placeholder shortened from
+  `e.g. /dev/cu.usbmodem… or USB 303a:1001` to `/dev/cu.usbmodem`; the full
+  example moved into a new `(?)` button in the Endpoint label (its help text
+  follows the selected Transport, like the input help). BLE MIDI and Wi-Fi
+  LAN RTP placeholders shortened the same way (`BLE name or address`,
+  `host:port`) with their examples in the help. Operator note placeholder
+  shortened from `anything about this session (optional)` to `Optional
+  session note`; its help now says "anything you want to record". The
+  Identity/Record column floor logic is unchanged (floor 142 px, stack
+  threshold 281 px).
+- **Hardware picker table.** Fixed shared columns (24 px check, name auto,
+  model 38 %; role column hidden, role text still searchable and kept in the
+  row data) so the table never scrolls sideways in the 253–360 px hardware
+  card; name and model wrap onto a second line when the column is too narrow
+  (wrapped at 900–1000 px and at 700 px; single line at 1100 px and wider and
+  at 760–880 px). The 132 px max-height is kept (Kai has not decided on
+  170 px). The scrollbar is now a full-width 12 px accent bar
+  (`scrollbar-width: auto`, `scrollbar-color: accent surface2`; webkit 12 px
+  thumb and track) instead of a thin dim one. At rest 5 rows show at
+  1240/1200/1100/880/760/699/390 px and 3 rows at 900/1000/700 px where rows
+  wrap; the sixth owned part still needs one scroll or Tab. Rejected: raising
+  the height (Kai undecided), horizontal scroll (blocked by the selftest),
+  hiding the model column (loses the Adafruit SKU in the picker).
+- **900 px page height and Record gap.** 3 columns at 900 px remove the
+  full-width rows: idle page 1647 → 1342 px (−305), connected 2016 → 1615,
+  confirm 2130 → 1816, flashed 2025 → 1632. Record populated lines stay
+  bottom-justified (Kai's round-5 request); with Identity and Record cards
+  the same height in the shared template, the gap under the populated lines
+  is 8 px (body padding) at every measured width. If the Record card is ever
+  taller, the lines stay at the bottom and that gap is accepted by design.
+- **Monitor fields.** One field per line below 1200 px (narrow 3-column
+  Monitor card at 900–1199 px and the interim/1-column layouts), two columns
+  at ≥ 1200 px with Test spanning the row.
+- **Copy buttons at rest.** Unchanged: icon-only, transparent with a visible
+  box, expand on hover/focus, always shown for `(hover: none)`. The touch
+  risk remains until checked on a real touch device.
+- **Merge gate.** Not merged: preview only until real hardware runs and Kai
+  approves.
 
 ## Future roadmap — low priority, unvetted/unscoped
 
