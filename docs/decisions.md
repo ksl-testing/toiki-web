@@ -56,16 +56,18 @@ is still allowed and the flag travels with the session, rather than blocking
 export forever on `fw_version` (which stays `unreported` until the firmware
 answers `hello`, FW-08).
 
-## Layout groups, field floor and copy control (2026-12-27)
+## Layout groups, field floor and copy control (2026-12-27; layout superseded round 5)
 
-- **Three named grid groups with container queries (round 4).** Firmware
-  (helper strip; Select Firmware Image, Connected Devices, Download mode
-  info), Session (Hardware Build, Identity, Record) and Data (Monitor,
-  Export, Debugging). Each group is a CSS container (`firmware`, `session`,
-  `data`) and its inner grid uses `grid-template-areas` with 3 → 2 → 1
-  columns by container width. Viewport media queries could not collapse a
-  group independently, and a flex wrapper could not flip Monitor/Export/
-  Debugging together. No framework or CDN.
+- **Three named grid groups (round 4; per-group container queries replaced in
+  round 5).** Firmware (helper strip; Select Firmware Image, Connected
+  Devices, Download mode info), Session (Hardware Build, Identity, Record)
+  and Data (Monitor, Export, Debugging). Each group is a CSS container
+  (`firmware`, `session`, `data`) and its inner grid uses
+  `grid-template-areas` with 3 → 2 → 1 columns by container width. Viewport
+  media queries could not collapse a group independently, and a flex wrapper
+  could not flip Monitor/Export/Debugging together. No framework or CDN.
+  Round 5 replaced the per-group container queries with two shared page-width
+  triggers (see below).
 - **Identity/Record field floor.** The value column keeps at least
   `max(longest label set, estimated longest value set)` px. Labels are a
   static set measured once with canvas text metrics (8 px label allowance +
@@ -96,7 +98,108 @@ answers `hello`, FW-08).
   would remove the scrollbar again; revisit if the owned list grows or Kai
   prefers no scroll for six rows.
 
+## Unified page-width grids, renamed sections and Session notes (2026-12-27, round 5)
+
+- **One set of column triggers for all three sections.** Kai rejected the
+  round-4 per-group container queries: each section collapsed at a different
+  width. All three grids now change column count at the same viewport
+  triggers: 3 columns at 1200 px and wider; at 700–1199 px card 1 is a
+  full-width row and cards 2 and 3 sit side by side; below 700 px every card
+  is a row. No `@container` rules remain. The mid row uses 1 : 1.4 for
+  Device : Setup Help so Setup Help stays wider than Device; Firmware's three
+  columns are 1 : 1.5 : 1.55 (Setup Help widest). The Connected-devices table
+  switches to stacked cards at ≤ 1199 px so it never scrolls sideways in the
+  narrow Device card. Rejected: per-card breakpoints, a Monitor row-span
+  layout, and starting the mid state with cards 1 + 2 side by side (Kai
+  chose card 1 full width with cards 2 and 3 together).
+- **Section names and cards.** The major sections are Device, Session and
+  Data. Device cards are Firmware (`Drop .bin` or `browse…`), Device (button
+  `Select`, plus `Mock`) and Setup Help (widest card; starts
+  `Download mode: To update the device's image, hold BOOT, tap RESET, release
+  BOOT, then press Select and pick the USB serial port.`; extra help lines
+  can be added as more paragraphs). Data wraps Monitor, Export and Debugging
+  in its own section panel.
+- **Action buttons, flash size and target box.** Backup, Flash, Select and
+  Mock are normal `.btn` buttons. The Backup button no longer prints a size;
+  its underlined help names the flash size from the selected board part
+  (`flash_mb` in `build-components.json`; A1 ESP32-S3 TFT Feather = 4 MB).
+  With no board part selected it says the flash size is unknown. The .bin
+  size limit also follows the selected board instead of a fixed 4 MB. The
+  target status is a flex box inside the Firmware card. The confirm, status
+  and progress blocks sit above the action row so Backup/Flash stay last in
+  the Firmware card and Select/Mock stay last in the Device card: when the two
+  cards are side by side (≥ 1200 px) their buttons end on the same bottom
+  line. Rejected: keeping the grouped table-style button pair, printing
+  `4 MB` on the button, and leaving status below the buttons (it pushed the
+  Firmware buttons up by 51 px after Connect at 1240).
+- **Record lines and Session notes.** Each Session column is a card with the
+  same header and 8 px body padding. Record lists Build alias, Canonical,
+  Alias, then Session id, File, JSON, Transport and Endpoint on their own
+  lines (26 px row, 30 px pitch, the same as Identity). The populated block
+  is bottom-justified. Operator note moved out of Record into a full-width
+  Session notes card under the three field cards (still one-line input, id
+  `s-note`, saved in the session JSON). Rejected: a two-line textarea (would
+  change the JSON value and card height), and keeping the note inside Record.
+- **Data card alignment.** Monitor, Export and Debugging share one summary
+  height (32 px) and body padding (8 px 10 px) and stretch to equal heights
+  when side by side. Monitor fields are a single grid: Test spans the row,
+  then Duration/Tube and Vent/Data Rate in two columns with an 86 px label
+  column (one column below 700 px). Live values are left-aligned with the
+  fields and chart instead of being pushed to the right edge.
+
 ## Future roadmap — low priority, unvetted/unscoped
+
+### Switchable USB modes (serial only / + MIDI / + HID / all three) — scoping, UNVERIFIED (2026-12-27)
+
+**Repo check:** toiki-web has no MIDI, HID, TinyUSB or USB mode-switch code
+or notes. The only MIDI mention is `BLE MIDI` as a recorded **Transport**
+identity value (a select option, identity/CSV/JSON field and docs); no BLE,
+USB MIDI or HID transport or firmware code exists here. This repo holds the
+web tool only; firmware lives in ksl-testing/custom-controller.
+
+**Modes to scope** on the ESP32-S3 TFT Feather (Adafruit 5483, A1):
+
+| Mode | What the host sees | Notes |
+|---|---|---|
+| Serial only (today) | CDC serial port | Used by WebSerial for flash/backup and the CSV measurement stream |
+| Serial + MIDI | CDC serial + USB MIDI | Keeps the existing serial path while adding a MIDI class |
+| Serial + HID | CDC serial + HID | HID could carry the same measurement values as a vendor/gamepad/keyboard-style device |
+| All three | CDC + MIDI + HID composite | One composite descriptor; most host-compatibility risk |
+
+**Feasibility: unverified.** No firmware was written or tested for this note.
+The ESP32-S3 has a native USB-OTG controller, and the Adafruit TinyUSB
+Arduino library (its composite-device examples) is the likely supporting
+material for building CDC + MIDI + HID descriptors on this board; no URLs
+are recorded here. Confirm the library version, the Feather 5483 schematic
+and pin use, and the Arduino/PlatformIO board configuration before treating
+composite mode as feasible.
+
+**What would need testing:**
+
+- Bootloader/ROM download mode still reachable, and the browser's WebSerial
+  port picker still finds the right port after the application enumerates as
+  a composite device (port name/VID:PID can change; flash/backup releases
+  and re-identifies the port today).
+- Windows, macOS and Linux host behaviour for each combination (CDC only vs
+  CDC+MIDI vs CDC+HID vs all three): driver binding, class drivers, interface
+  numbering, and whether serial stays usable while MIDI/HID are active.
+- Descriptor and endpoint budget on the ESP32-S3 with TinyUSB (array of
+  interfaces, MIDI/HID endpoint sizes, strings); whether one composite
+  descriptor can disable classes, or whether mode switching needs a reboot
+  into a different descriptor set.
+- Host application tests: a MIDI monitor/DAW for MIDI, a generic HID
+  inspector/OS input for HID, and the web tool's serial CSV measurement at
+  the 80 Hz expected rate while MIDI/HID are active.
+- Power draw and battery behaviour (LiPo A6), USB cable/hub behaviour, and
+  the relationship between USB MIDI and the existing BLE MIDI identity
+  option (they are separate transports).
+- A mode-switch mechanism on the device (button, serial command, or build
+  flag) and how it is recorded in the session identity/CSV/JSON.
+
+Recommendation: keep this as a scoping note only. Do not promise or build
+switchable USB modes until a firmware-side bench test exists.
+
+### Other ideas
 
 - **Unique component IDs / external catalogues:** today `component_id` is
   the BOM id and `build-components.json` is the only source (Adafruit BOM).

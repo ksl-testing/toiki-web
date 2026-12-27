@@ -1010,3 +1010,380 @@ protocol duration".
 - Background: a temporary headless Chromium and its system libraries were
   installed under `/tmp/pw` (outside the repo) because the local preview host
   needed a sign-in; no project files or dependencies were added.
+## Round 5 — 2026-12-27: unified collapse, Device/Session/Data names, card buttons, Session notes
+
+Kai's feedback: the pass-4 preview at 900 px (2026-12-26) plus a roadmap
+question about switchable USB modes. All work is on `ui/device-confirm-stack-alt`,
+preview only (no merge, no PR, `main` and production untouched).
+
+### A. Repo check and USB modes scoping
+
+**Repo check (answer):** toiki-web has no MIDI, HID, TinyUSB or USB mode-switch
+code or notes. A repo-wide search for `MIDI|HID|TinyUSB|USB mode|mode switch|
+switchable` finds only `BLE MIDI` as a recorded Transport identity value (the
+Transport select option, the `TRANSPORTS`/`ENDPOINT_META` tables, mock notes,
+README and rounds 2–4 of this file). There is no USB descriptor, mode-switch
+or firmware code in this repo. `docs/alternatives.md` lists deferred parts, not
+USB modes.
+
+**Decision:** added a short scoping section,
+`docs/decisions.md` → "Future roadmap — low priority, unvetted/unscoped" →
+"Switchable USB modes (serial only / + MIDI / + HID / all three) — scoping,
+UNVERIFIED (2026-12-27)". No separate `docs/usb-modes-scoping.md` was created
+because `docs/decisions.md` already holds the roadmap section. It lists the
+four modes (serial only; serial + MIDI; serial + HID; all three composite),
+marks feasibility **unverified**, names the Adafruit TinyUSB Arduino library
+composite-device examples as likely supporting material without inventing
+URLs, and lists what would need testing (bootloader/ROM download mode, WebSerial
+port picker after composite enumeration, flash/backup re-identify, Windows/
+macOS/Linux class-driver behaviour, TinyUSB descriptor/endpoint budget,
+MIDI/HID host apps and 80 Hz serial CSV while composite, power, USB MIDI vs
+BLE MIDI, and a mode-switch mechanism + how the mode is recorded). **No
+firmware code was added.**
+
+### B. Unified column collapse
+
+**Feedback:** all three group sections must change column count at the same
+page-width trigger, not by each container width. Column 1 should stay until the
+same trigger where column 2 drops, and column 3 should drop at the same point
+in every group. Kai accepts an interim step: card 1 full width with cards 2 and
+3 together, before all 3 become rows at narrower widths. Keep 3 columns at wide
+widths. Re-measure at 1240, 900 and 390.
+
+**Decision / change:** every grid now uses one set of viewport media queries
+and the round-4 `@container` rules and `.group { container-type }` are
+removed:
+
+| Viewport | Layout in all three sections |
+|---|---|
+| ≥ 1200 px | 3 columns |
+| 700–1199 px | card 1 full-width row; cards 2 and 3 side by side (Setup Help 1.4× Device) |
+| ≤ 699 px | 1 column; every card a row |
+
+Firmware columns are `1fr : 1.5fr : 1.55fr` (Setup Help widest); Session is
+`1.3fr : 1.1fr : 1fr` plus a full-width `notes` row; Data is `1.5fr : 1fr : 1fr`.
+The Connected-devices table switches to stacked cards at ≤ 1199 px so it never
+scrolls sideways in the 2-column Device card. `@media (max-width: 699px)` also
+drops Monitor's fields to one column.
+
+**Rejected alternatives:** per-group container queries (round 4; the groups
+collapsed at different widths, which is the reported problem); independent
+per-section breakpoints; keeping Monitor spanning two rows in the Data grid;
+starting the 2-column state with cards 1 + 2 beside card 3 (Kai's interim step
+is card 1 full-width + cards 2 and 3 together); a 4th column for Session notes.
+
+**Pushback / trade-off (measured on the deployed alias):**
+
+- 3 columns only start at 1200 px. At 1199 px and below the interim layout
+  applies (measured at 1199, 1100, 1000, 900, 880, 760, 700). So Firmware and
+  Device are only side by side at ≥ 1200 px; at 900 px Firmware is a full-width
+  row above Device + Setup Help.
+- The 3-column grid at 1200 px is tighter than round 4: Firmware card 282 px
+  (was 415 at 1240 in round 4), Device 423 px, Setup Help 437 px, with the
+  hardware card 437 px and Record 336 px. Everything measured still fits with
+  no horizontal overflow, but the Hardware table loses its role column below
+  1150 px as before, and the desktop device table's Device column is narrow
+  (wraps long names to two lines) at 1200–1240 px.
+- Idle page height at 1240 px is 1177 px (was 996 in round 4) and 1647 px at
+  900 px (was 1090): the extra height is the card headers on every Session
+  column, the separate Session notes row, and the full-width Firmware row in
+  the interim layout.
+
+**Evidence (deployed alias, idle unless noted):** document widths all equal
+client widths (1240/1240, 1200/1200, 1199/1199, 1100/1100, 1000/1000,
+900/900, 880/880, 760/760, 700/700, 699/699, 390/390).
+1240: areas `"image devices help"` (292/438/452), `"hardware identity record"`
++ `"notes notes notes"` (452/382/348, notes 1202), `"monitor export debug"`
+(507/338/338). 1200: firmware 282/423/437, session 437/370/336/notes 1162,
+data 489/326/326. 1199: `"image image" / "devices help"` (devices 480, help
+671; Firmware 1161), `"hardware hardware" / "identity record" / "notes notes"`
+(576/576), `"monitor monitor" / "export debug"` (576/576). 900: firmware image
+862, device 355, help 497; session hardware 862, identity 426, record 426,
+notes 862; data monitor 862, export 426, debug 426. 700: same pattern (device
+272, help 380; identity/record 326; export/debug 326). 699: all groups 1 column
+(661). 390: all groups 1 column (364). Selftest checks that all three grid
+selectors appear in the same `(max-width: 1199px)` and `(max-width: 699px)`
+media rules and that no `@container` rule remains.
+
+### C. Section names and cards
+
+**Feedback:** first major heading `Device` (not Firmware); card 1 titled
+`Firmware` with `Drop .bin` or `browse...`; card 2 headed `Device` with button
+`Select`; card 3 headed `Setup Help` and widest; help line starts
+`Download mode:` and reads "To update the device's image, hold BOOT, tap RESET,
+release BOOT, then press Select and pick the USB serial port.", written so more
+lines can be added later. Third major heading `Data` with Monitor, Export,
+Debugging cards.
+
+**Decision / change:** `#flash > summary` is now **Device** (help text
+"Firmware image, device connection and setup help."); its cards are
+**Firmware**, **Device** (count pill, Select/Mock at the bottom, device
+table or empty box above) and **Setup Help** (`.board-body.setup-help` with
+`<strong>Download mode:</strong> To update the device's image, hold <kbd>BOOT</kbd>,
+tap <kbd>RESET</kbd>, release <kbd>BOOT</kbd>, then press <em>Select</em> and
+pick the USB serial port.` plus the mock-mode line; further lines can be added
+as more `.help-line` paragraphs). The old separate full-width "Download mode"
+row is gone. Session stays **Session**. The three Data panels are wrapped in
+a new `<details class="panel" id="data">` whose summary is **Data**. The helper
+strip now says "press Select"; the mobile section chevron nav jumps between
+Device / Session / Data (was five panels). Old `Connect + identify device`
+wording is removed from the visible page, help texts and status strings.
+
+**Rejected alternatives:** keeping the major heading "Firmware" and only
+renaming the card; keeping Download mode as a fourth full-width row; putting
+Setup Help on the narrow column; adding extra Setup Help lines now (only the
+Download mode line and the mock note exist today).
+
+**Evidence:** selftest: major headings `Device/Session/Data`; firmware card
+titles `Firmware/Device/Setup Help`; data card titles
+`Monitor/Export/Debugging`; Setup Help starts with `Download mode:` and
+contains the BOOT/RESET text; at 3 columns Setup Help is widest (1240:
+452.4 > 437.8 > 291.8 px; 1200: 437 > 423 > 282; at 900 interim: 497 > 355).
+
+### D. Action buttons, flash size and target box
+
+**Feedback:** Backup and Flash are oversized; the hardcoded `4 MB` does not
+make sense and should move into the Backup `(?)` overlay or underlined help
+based on the selected device's actual flash size (example: ESP32-S3 TFT Feather
+= 4 MB). `Connect + identify device` and `Mock` are oversized and wordy; shorten
+and size them to match the rest of the UI. Buttons in the Firmware and Device
+cards must end at the same bottom line, so the boxes line up. Then make the
+target status an embedded flex box inside the Firmware card showing
+`Target: none — connect a device first.`
+
+**Decision / change:** `.flash-action-pair` (the grouped table-style pair) and
+`#backupSize` are removed. Backup and Flash are normal `.btn` buttons in a
+`.actions` row (Backup label is just `Backup`; Flash is `.btn-primary`); the
+Device card has normal `.btn` buttons `Select` (label `Selecting…` while
+connecting) and `Mock`. The flash size is no longer on any button: the Backup
+button's underlined help (from `data-help`) reads "Reads the full 4 MB flash
+(ESP32-S3 TFT Feather) and downloads a .bin backup plus a metadata JSON.
+Read-only — nothing is written to the device." when A1 is selected, and
+"Reads the current full flash image (flash size is unknown until a board part
+is selected) and downloads a .bin backup plus a metadata JSON. …" when no board
+part is selected. The value comes from `flash_mb` in `build-components.json`
+(only A1 has `flash_mb: 4` today), so it follows the selected board instead of
+a fixed 4 MB. `validateBin`'s "larger than the flash" limit also uses the
+selected board's `flash_mb` (4 MB fallback when no board part is selected).
+The backup confirm and progress labels already used `selectedFlashMb()` and
+still follow the selected board.
+
+The target status is `<div class="target-line is-empty" id="flashTarget"
+role="status">` inside the Firmware card body (`.target-line` is a flex box
+with border, surface2 background and 30 px min height). The confirm panel,
+status line, progress bar and Cancel button now sit between the target box and
+the action row, so Backup/Flash are always the last row of the Firmware card;
+`.connect-row` is the last row of the Device card and `.board-body` is a flex
+column with `#flashTarget { margin-top: auto }` and `.connect-row { margin:
+auto 0 0; }`. Grid rows stretch all cards to the same height. Target text:
+`Target: none — connect a device first.` (empty); identified:
+`Target: ESP32-S3 (mock) · MAC 24:6F:28:AA:BB:CC · mock`.
+
+**Rejected alternatives:** keeping the grouped pair (the oversized look Kai
+reported); printing the size on the button; a fixed `4 MB` string; leaving
+status below the buttons — the first attempt did that and after Connect at
+1240 px the Firmware buttons ended at 307.4 px while Device's ended at 358.4 px
+(51 px off), and at 900 px the stacked device row made it 326 px off; moving
+the status/confirm blocks above the action row fixed the alignment (measured
+below).
+
+**Evidence (deployed alias):** at 1240 and 1200 px idle, the bottoms of
+Backup, Flash, Select and Mock are all 270.4 px and their heights are all
+27.6 px; after Connect (mock) at 1240 px all four bottoms are 356.4 px (1200:
+356.4 px). At 1240 with 3 components selected, Backup's help is the 4 MB /
+ESP32-S3 TFT Feather string; with no components it contains no "MB" value.
+Mock flow still completes with the renamed controls (Select, Mock, Backup,
+Flash). Selftest asserts the buttons are `.btn`, not inside
+`.flash-action-pair`, the target box is inside the Firmware card with the exact
+empty text, the backup help carries the size, and the size disappears without
+hardware. At the interim widths (≤ 1199) Firmware and Device are in different
+rows, so their buttons do not share a line by design (900 idle: Firmware
+buttons 249.6 px, Device buttons 370 px).
+
+### E. Record line layout
+
+**Feedback:** Record does not break each populated field onto its own line like
+Identity does for Session ID, File, JSON, Transport and Endpoint. Give each its
+own line. Unify line spacing and padding across all cards and field rows so
+there is no staggering and rows per view height are consistent. Check Identity,
+Record and Hardware Build side by side at 900 px.
+
+**Decision / change:** each Session column is now a `.board-block` card with
+`.board-head` (28 px min height) and `.board-body` (8 px padding), the same card
+chrome as Firmware/Device/Setup Help. Record body (`#recordFields`) is a flex
+column with 4 px gap: Build alias input row, then `Canonical:` and `Alias:`
+lines, then a bottom-justified `.record-populated` block with five
+`.record-line` rows — Session id, File, JSON, Transport, Endpoint — each on its
+own line. Every `.record-line` is a 26 px row, so Record's 8 rows (26 px each,
+4 px gaps) match Identity's 8 field rows (26 px controls, 30 px pitch). Identity
+is `.board-body.session-fields` with the same 4 px gap and 8 px padding;
+Hardware build is a card with the same chrome. The `RECORD_LABELS` set dropped
+"Operator note" (Record floor is now 158 px from the value estimate for Build
+alias; Identity floor stays 142 px).
+
+**Rejected alternatives:** keeping the combined "Session id … / File … · JSON
+… / Transport … · Endpoint …" paragraph with `·` separators; two-column
+label/value rows in Record (Kai asked for one field per line).
+
+**Evidence (deployed alias):** 1240: Identity 382 px, Record 348 px, Hardware
+452 px, all 282 px high; Identity control pitch 30 px; the seven
+`.record-line` rows have tops 400/430/460/490/520/550/580 and each is 26 px
+high; populated block bottom 605.9 px vs body bottom 613.9 px (8 px padding).
+900: Identity 426 px, Record 426 px (both 282 px high), Hardware full row
+862 px (229 px); no line wraps at 1240, 900 or 390. 390: all 364 px wide, still
+26 px rows and no wraps.
+
+### F. Operator note and Session notes
+
+**Feedback:** move the operator note out of Record into a Session notes area
+that gets more room; the populated lines below it should be bottom-justified,
+with padding matching the other two Session cards.
+
+**Decision / change:** Operator note moved to a new full-width card
+**Session notes** (`<section class="board-block area-notes">`, area `notes`,
+spanning all columns as its own grid row in every layout). Its body is a
+single `.operator-note` label + `#s-note` input with 8 px padding, matching the
+other Session cards, and the input now spans the full card width. `#s-note` is
+still the same element (same help text, same `localStorage` session persistence,
+same `session.note` in the JSON); it is no longer inside `#recordFields`.
+Record keeps Build alias, Canonical, Alias and the populated lines, with the
+populated block bottom-justified.
+
+**Rejected alternatives:** keeping the note inside Record; a multi-line
+`textarea` (would change the JSON value shape and make the card taller; revisit
+if notes need multiple lines); putting Session notes in a fourth column at wide
+widths (breaks the three-column symmetry and collapse triggers).
+
+**Evidence (deployed alias):** notes input width 1068 px at 1240, 728 px at
+900, 230 px at 390 (previously the note input was ~150 px inside Record at
+900). Selftest checks `#s-note` is inside `.area-notes`, not inside
+`#recordFields`, and that `#recordFields` still has all five populated lines.
+Operator note and Record edits still save to the session JSON and localStorage
+(mock flow passes with `s-build-custom` and the session note unchanged).
+
+### G. Data section alignment
+
+**Feedback:** Monitor still looks off in grid, layout, alignment and
+justification against Export and Debugging; fix internal alignment and spacing
+so the three Data cards read as one grid. Keep the empty-state text and chart
+readable.
+
+**Decision / change:** Monitor, Export and Debugging are wrapped in the new
+**Data** section panel and share `.data-grid .panel > summary { min-height:
+32px }` and the same `.panel-body` padding (8 px 10 px); grid rows stretch so
+the three cards have equal heights when side by side. Monitor's fields are one
+grid: `.monitor-fields` is 2 columns (`repeat(2, minmax(0, 1fr))`), Test spans
+both columns, then Duration (s) / Tube (mm) and Vent / Data Rate form a 2 × 2
+block; every `.field` uses an 86 px label column and a flexible control, and
+below 700 px the grid becomes one column. `.measure-controls` is a grid (Start/
+Stop/state row, then the live readout on its own row); `.live` no longer has
+`margin-left: auto`, so the live values (Δp, CC, samples, elapsed) start at the
+same left edge as the fields and the chart. The chart empty state (three lines)
+and the canvas sizing from round 4 are unchanged.
+
+**Rejected alternatives:** keeping the flex-wrap monitor fields (ragged rows,
+right-padded fields); right-justifying the live readout; leaving each card's
+padding/header height to its content; making the Data cards a sub-grid tied to
+the page width.
+
+**Evidence (deployed alias):** at 1240 the three summary heights are 32 px and
+the three bodies are `8px 10px`; card heights are 374 px each (Monitor 507 px
+wide, Export/Debugging 338 px). At 900 (interim): Monitor full-width 862 px,
+Export and Debugging 426 px each, both 138 px high; at 390 all 364 px wide.
+Monitor left edges: fields and live readout both start at x = 30 px at 1240 and
+900, x = 20 px at 390. Labels are not truncated and controls start at the same
+x in each column (at 1240: label right 116 / control left 124 in column 1 and
+label right 362.3 / control left 370.3 in column 2; at 900: 116/124 and
+540/548). Chart backing store equals CSS size × dpr
+(485 × 112 at 1240, 840 × 112 at 900, 350 × 120 at 390). Selftest checks equal
+summary heights, equal body padding, Monitor's 2-column field grid, no label
+truncation or overlap, and the chart backing size.
+
+### H. Other fix in this pass
+
+- `refreshBuildPreview()` now calls `updateActionHelpers()` so the Backup help
+  text updates as soon as the board part selection changes (it used to update
+  only on the next flash-controls refresh).
+- Session field two-line stacking (`is-stacked`) still exists for narrow cards;
+  with the new widths it does not trigger at any tested width (smallest card
+  307 px at 1100 px, floor needs 281 px Identity / 276 px Record).
+- README renamed-section wording, card/section layout, button and flash-size
+  notes, and the unverified list were updated.
+
+### I. Validation snapshot — round 5
+
+- `node --check app.js`: exit 0.
+- Selftest, local (`http://127.0.0.1:3001/?selftest=1`, temporary headless
+  Chromium outside the repo): **SELFTEST PASS, 93 PASS / 0 FAIL**.
+- Selftest, deployed preview
+  (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`):
+  **SELFTEST PASS, 93 PASS / 0 FAIL**.
+- Deployment checked for the code commit:
+  `a0c02b2e-cf7d-4e86-b812-5ab56e85474a` (short `a0c02b2e`, commit
+  `9c2509a39a9296eb8c257e91d419c8967ed48ed7`, deploy success
+  `2026-12-27T04:54:14Z`, alias
+  `ui-device-confirm-stack-alt.toiki-web.pages.dev`). Deployed files equal
+  local: `app.js` sha256 `e2d7d09a2a96c913…`, `styles.css` `bfd03313ebfa697f…`,
+  `index.html` `5df9ca1caa1294b7…`, `build-components.json`
+  `bf91085d4357c4b3…`. The docs commit after it is checked on the same alias
+  after its own preview build.
+- Full Mock flow, local and deployed at 900 × 900: 0 dialogs, 0 page errors;
+  steps Mock (toggle) → select parts → Select (connect mock) → `.bin` loaded →
+  Flash with in-page confirm (no native dialog), status "Flash complete — boot
+  banner seen. Reconnect + identify before the next flash or backup." → M-02
+  stopped 1.6 s expected 50 **FAIL** `duration: measured 1.6 s, shorter than
+  the selected 60 s` → M-03 10 s expected 50 **PASS** (`+0.0%`) → M-02 1.5 s
+  expected 80 **FAIL** `rate: measured 50.0 Hz vs expected 80.0 Hz (-37.5%,
+  over the 10% limit); duration: measured 1.5 s, shorter than the selected
+  60 s`. Deployed export: CSV 60 lines incl. header (59 rows), 24 columns,
+  `Mock` / `mock`, unreported `fw_version`, components `ESP32-S3 TFT Feather
+  (Adafruit 5483); STEMMA QT encoder (Adafruit 5880); BMP585 (Adafruit 6413)`,
+  verdict rows fail/pass/fail; JSON schema 3 with `csv_file` / `json_file` and
+  the same stops; five blobs (CSV, JSON, 3 trace CSVs; trace line counts
+  82 / 500 / 77); Copy button hover (label 34 px, 65 px button) then click
+  copied the session CSV (`Copied session CSV (59 rows) to clipboard.`).
+- Overflow and layout measurements (deployed): widths and heights listed under
+  B; `document.scrollWidth === clientWidth` at 1240, 1200, 1199, 1100, 1000,
+  900, 880, 760, 700, 699 and 390 idle and at 1240/1200/1100/900/390 with the
+  mock device connected. Hardware table has no horizontal scroll at any width
+  (1240: 433.9 px wide, 1200: 418.6 px, 1100: 1044 px in the interim row, 390:
+  346 px; 6 rows, `max-height: 132px`, scroll 158 vs client 130). Device table
+  has no horizontal scroll when stacked (900 connected: wrap 337 px,
+  scrollWidth 337 = clientWidth 337; desktop at 1240: 419.8 px, 420 = 420;
+  1200: 405 = 405). Button bottoms equal at 1240/1200 idle and connected (see
+  D). No card overflows the document at any measured width.
+- Screenshots refreshed from the deployed build in `docs/ui-review-alt/`
+  (full-page, scrollY 0): `desktop-900-idle.png` 900 × 1647,
+  `desktop-900-connected.png` 900 × 2016, `desktop-900-confirm.png` 900 × 2130,
+  `desktop-900-flashed.png` 900 × 2025, `desktop-900-selftest.png` 900 × 3589,
+  `mobile-390-idle.png` 390 × 2341, `mobile-390-confirm.png` 390 × 3138,
+  `mobile-390-flashed.png` 390 × 2981.
+
+### J. Unverified / open — round 5
+
+- Real hardware flash/backup and real CDC measurement were not exercised (no
+  board); all flow checks are mock.
+- Touch (`hover: none`, `pointer: coarse`): the copy-button expansion, chip ×
+  target, table touch scroll and the new stacked device cards were not observed
+  on a real touch device; the headless browser reports hover available.
+- BLE MIDI and Wi-Fi LAN RTP remain recorded identity fields only; no BLE or
+  RTP transport code exists.
+- Switchable USB modes (serial + MIDI/HID composite): scoping note only,
+  feasibility unverified, no firmware code, no bench test.
+- The desktop device table is only shown at ≥ 1200 px where the Device card is
+  405–420 px wide; long device names wrap to two lines. Not tested with 3+
+  connected devices, long chips/features or a long flash-check message.
+- The Session field two-line stack (`is-stacked`) is present in CSS but did not
+  trigger at any tested width (smallest card 307 px vs 281 px needed); not
+  seen visually this round.
+- Device/Session/Data at widths between the measured ones (the 1199/1200
+  boundary was measured; fractional browser zoom was not).
+- BOM ids A4–A6 are still assigned in list order (the custom-controller BOM
+  file is not readable here); correct them if the real BOM differs.
+- The headless test browser uses overlay scrollbars (client width equals
+  viewport width at 900); the classic 15 px scrollbar case was not re-measured
+  this round.
+- Background: the temporary headless Chromium and its system libraries stay
+  under `/tmp/pw` (outside the repo); no project files or dependencies were
+  added. The local Python server used for local checks is stopped after the
+  pass.
