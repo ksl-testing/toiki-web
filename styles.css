@@ -149,7 +149,7 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
 }
 .firmware-grid { grid-template-areas: "image devices help"; }
-.session-grid { grid-template-areas: "hardware identity record" "notes notes notes"; }
+.session-grid { grid-template-areas: "hardware identity record"; }
 .data-grid { grid-template-areas: "monitor export debug"; }
 .area-image { grid-area: image; }
 .area-devices { grid-area: devices; }
@@ -157,20 +157,19 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 .area-hardware { grid-area: hardware; }
 .area-identity { grid-area: identity; }
 .area-record { grid-area: record; }
-.area-notes { grid-area: notes; }
 .area-monitor { grid-area: monitor; }
 .area-export { grid-area: export; }
 .area-debug { grid-area: debug; }
 @media (max-width: 899px) {
   .group-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); }
   .firmware-grid { grid-template-areas: "image devices" "help help"; }
-  .session-grid { grid-template-areas: "hardware identity" "record record" "notes notes"; }
+  .session-grid { grid-template-areas: "hardware identity" "record record"; }
   .data-grid { grid-template-areas: "monitor export" "debug debug"; }
 }
 @media (max-width: 699px) {
   .group-grid { grid-template-columns: minmax(0, 1fr); }
   .firmware-grid { grid-template-areas: "image" "devices" "help"; }
-  .session-grid { grid-template-areas: "hardware" "identity" "record" "notes"; }
+  .session-grid { grid-template-areas: "hardware" "identity" "record"; }
   .data-grid { grid-template-areas: "monitor" "export" "debug"; }
 }
 
@@ -193,36 +192,23 @@ code, .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
 .panel-tools { display: inline-flex; gap: var(--s-2); align-items: center; }
 .panel-body { padding: var(--panel-pad); }
 
-/* Copy / Clear overlay: top-right inside the output block itself, on hover/focus, always on touch */
-.output-wrap { position: relative; min-width: 0; }
-.output-tools {
-  position: absolute; top: 5px; right: 6px; z-index: 2;
-  opacity: 0; transition: opacity .12s ease;
+/* One heading rule for every card and sub-block heading (Device, Session, Data
+   cards and the Export sub-blocks): same family, size, weight, case, colour. */
+.board-title, .subsection-title, .sub-title, .data-grid .panel > summary .panel-title {
+  font-family: var(--font-sans); font-size: var(--fs-base); font-weight: 600;
+  letter-spacing: 0; text-transform: none; color: var(--text); line-height: 1.3;
 }
-.output-wrap:hover .output-tools, .output-wrap:focus-within .output-tools { opacity: 1; }
-@media (hover: none) { .output-tools { opacity: 1; } }
-.output-tools .btn { padding: 2px 7px; font-size: var(--fs-sm); min-height: 22px; background: var(--surface2); }
-/* Copy is icon-only, transparent with a visible box, so text behind stays readable.
-   On hover/focus it becomes opaque and expands to show the text Copy; click copies. */
-.output-tools .copy-btn {
-  display: inline-flex; align-items: center; gap: 0; padding: 2px 5px;
-  background: transparent; border: 1px solid var(--border); border-radius: var(--radius-sm);
-  color: var(--text); font-weight: 600; opacity: .85;
-  transition: opacity .12s ease, background-color .12s ease, border-color .12s ease;
+
+/* Copy / Clear tools sit in their own row above the output box, right-aligned,
+   so they never cover log or output text. Copy and Clear share one size,
+   border and label rule; both are always visible (mouse and touch). */
+.output-wrap { position: relative; min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); }
+.output-tools { display: flex; justify-content: flex-end; align-items: center; gap: var(--s-2); }
+.output-tools .btn {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  font-size: var(--fs-sm); line-height: 1.25; min-height: 24px; background: var(--surface2);
 }
-.copy-btn .copy-icon { width: 14px; height: 14px; flex: none; display: block; }
-.copy-btn .btn-label {
-  display: inline-block; max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap;
-  margin-left: 0; transition: max-width .16s ease, opacity .12s ease, margin-left .16s ease;
-}
-.copy-btn[data-help] .btn-label { text-decoration: none; }
-.copy-btn:hover, .copy-btn:focus-visible {
-  opacity: 1; background: var(--surface); border-color: var(--accent-dim);
-}
-.copy-btn:hover .btn-label, .copy-btn:focus-visible .btn-label { max-width: 48px; opacity: 1; margin-left: 5px; }
-@media (hover: none) {
-  .output-tools .copy-btn { background: color-mix(in srgb, var(--surface) 75%, transparent); }
-}
+.copy-icon { width: 14px; height: 14px; flex: none; display: block; }
 
 /* Inputs, buttons, labels */
 input, select {
@@ -230,7 +216,12 @@ input, select {
   border-radius: var(--radius-sm); padding: 4px 6px; height: var(--ctl-h);
   font: inherit; font-size: var(--fs-md); width: 100%; min-width: 0;
 }
-input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset: 0; border-color: var(--accent); }
+textarea {
+  background: var(--bg); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 4px 6px; font: inherit; font-size: var(--fs-md);
+  width: 100%; min-width: 0; display: block; resize: vertical; min-height: 44px;
+}
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-dim); outline-offset: 0; border-color: var(--accent); }
 .field-note { color: var(--muted); font-size: var(--fs-sm); margin: var(--s-3) 0 0; }
 .field-note code { color: var(--text); }
 
@@ -274,7 +265,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .help:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .help-label { text-decoration: underline dashed 1px; text-underline-offset: 3px; cursor: help; }
 .help-pop {
-  position: fixed; z-index: 50; max-width: 340px;
+  position: fixed; z-index: 50; max-width: min(340px, calc(100vw - 16px));
   background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius-md);
   padding: var(--s-4) var(--s-5); font-size: var(--fs-md); line-height: 1.45; color: var(--text);
   box-shadow: 0 6px 20px var(--shadow); overflow-wrap: anywhere;
@@ -287,23 +278,14 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .warn-help:hover, .warn-help:focus-visible { color: var(--warn-text); border-color: var(--warn); }
 .warn-help svg { display: block; }
 
-/* Firmware */
-.prep {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
-  margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-4);
-  border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius-md);
-  background: var(--surface2); color: var(--text); font-size: var(--fs-sm);
-}
-.prep.is-mock .prep-text { display: none; }
-.prep-mock { font-size: var(--fs-sm); }
-.prep strong { color: var(--text); }
-.prep em { font-style: normal; font-weight: 600; }
-.prep kbd, .mode-info-text kbd {
+/* Setup Help steps (moved into the Setup Help card in round 7) */
+.mode-info-text strong { color: var(--text); }
+.mode-info-text em { font-style: normal; font-weight: 600; }
+.mode-info-text kbd {
   font: var(--fs-xs) var(--font-mono); padding: 0 4px;
   border: 1px solid var(--border); border-bottom-width: 2px; border-radius: var(--radius-sm);
   background: var(--bg); color: var(--text);
 }
-.prep + .group-grid { margin-top: 0; }
 
 /* Device card: the Select / Mock row sits at the bottom so it lines up with the
    Firmware card's Backup / Flash row. */
@@ -317,12 +299,12 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   background: var(--bg); overflow: hidden;
 }
 .mode-info-text { margin: 0; font-size: var(--fs-md); }
+.setup-help .mode-info-text + .mode-info-text { margin-top: var(--s-3); }
 .setup-help .help-line { margin-top: var(--s-3); }
 .board-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--s-4);
   padding: var(--s-2) var(--s-4); background: var(--surface2); min-height: 28px;
 }
-.board-title { font-weight: 600; font-size: var(--fs-md); }
 .board-body { padding: var(--s-4); flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 
 .dropzone {
@@ -421,11 +403,8 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .session-fields label > span .help { width: 16px; height: 16px; }
 .board-body.session-fields input, .board-body.session-fields select, .board-body.session-record input { padding: 3px 6px; height: 26px; }
 .session-fields input[readonly] { opacity: .75; cursor: default; }
-.subsection-title {
-  font-size: var(--fs-sm); font-weight: 650; letter-spacing: .04em; text-transform: uppercase;
-  color: var(--muted); margin: 0; min-height: 18px; display: flex; align-items: center; gap: var(--s-3);
-}
-.hardware-stack { min-width: 0; display: grid; gap: var(--s-2); align-content: start; }
+.subsection-title { margin: 0; min-height: 18px; display: flex; align-items: center; gap: var(--s-3); }
+.hardware-stack { min-width: 0; display: flex; flex-direction: column; gap: var(--s-2); flex: 1 1 auto; }
 
 /* Record: build alias row, canonical/alias lines, then each populated line on its
    own row (same 26 px rhythm). The populated block is pushed to the card bottom. */
@@ -445,27 +424,27 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .record-line code { color: var(--text); }
 .record-populated { margin-top: auto; display: flex; flex-direction: column; gap: var(--s-2); }
 
-/* Session notes: operator note gets its own wide card under the three field cards. */
-.operator-note {
-  display: grid; grid-template-columns: min-content minmax(0, 1fr); gap: var(--s-4);
-  align-items: center; min-width: 0; font-size: var(--fs-sm); color: var(--muted);
-}
-.operator-note > span { white-space: nowrap; display: inline-flex; align-items: center; gap: var(--s-3); }
-.operator-note input { padding: 3px 6px; height: 26px; }
+/* Session notes live in the Export card (Data section) as its first sub-block. */
+.sub-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); margin-bottom: var(--s-2); }
+.sub-head .help { width: 16px; height: 16px; }
+.notes-block .sub-head { justify-content: flex-start; }
+.notes-block textarea { min-height: 48px; }
 
 .search-row { display: flex; align-items: center; gap: var(--s-2); margin: 0; min-width: 0; }
 .search-icon { color: var(--muted); flex: none; }
 #componentFilter { height: 26px; padding: 2px 6px; font-size: var(--fs-sm); }
 #componentFilter::placeholder { color: var(--muted); }
 
-/* Hardware table: fixed max-height from the box space (5 single-line rows at wide
-   widths), a full-width accent scrollbar when not all entries fit, and focusable
-   rows so keyboard can scroll it. The table uses fixed shared columns (check,
-   name, model) so it never scrolls sideways inside the narrow 3-column cards;
-   name and model wrap onto a second line when the column is too narrow. The
-   role column is hidden; role text stays searchable and in the row data. */
+/* Hardware table: a minimum of 132 px, then it grows to fill the rest of the
+   Hardware build card (the card row height is set by Identity / Record, so the
+   list never pushes the row taller). A full-width accent scrollbar shows when
+   not all entries fit, and rows are focusable so keyboard can scroll it. The
+   table uses fixed shared columns (check, name, model) so it never scrolls
+   sideways inside the narrow 3-column cards; name and model wrap onto a second
+   line when the column is too narrow. The role column is hidden; role text
+   stays searchable and in the row data. */
 .component-table-wrap {
-  max-height: 132px; overflow-x: auto; overflow-y: auto;
+  flex: 1 1 132px; min-height: 132px; overflow-x: auto; overflow-y: auto;
   border: 1px solid var(--border); border-radius: var(--radius-md);
   scrollbar-width: auto; scrollbar-color: var(--accent) var(--surface2);
 }
@@ -496,7 +475,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .component-phase { color: var(--muted); font-size: var(--fs-xs); }
 .selected-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); margin: 0; }
 .selected-label { color: var(--muted); }
-.build-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; flex: 1 1 200px; }
+.build-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); min-width: 0; flex: 1 1 120px; }
 .build-chip {
   display: inline-flex; align-items: center; gap: 4px; padding: 1px 2px 1px 8px;
   border: 1px solid var(--accent-dim); border-radius: var(--radius-pill);
@@ -512,12 +491,30 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .chip-x:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
 .chip-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .session-record .field-note { margin: 0; }
-.build-preview { padding: var(--s-3) var(--s-4); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; min-height: 34px; }
+/* One shared rule for the three output boxes: Monitor plot, Export output and
+   Debugging log. Same border, radius, background, padding and minimum height;
+   each fills the width of its card and grows to fill the card height. */
+.output-box {
+  width: 100%; min-height: 112px; box-sizing: border-box;
+  padding: var(--s-3) var(--s-4);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.build-preview { flex: 1 1 112px; font-size: var(--fs-sm); color: var(--text); overflow-wrap: anywhere; }
 .build-preview div + div { margin-top: 1px; }
 
 /* Data cards (Monitor, Export, Debugging) share one grid and the same internal
-   padding, left edge and row spacing. */
+   padding, left edge and row spacing. Their bodies are flex columns so the
+   output box fills the card height and action rows sit at the bottom. */
 .data-grid .panel > summary { min-height: 32px; }
+.data-grid > .panel { display: flex; flex-direction: column; }
+.data-grid > .panel::details-content { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.data-grid .panel > .panel-body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.data-grid .panel > .panel-body > .output-wrap { flex: 1 1 auto; }
+.export-body { gap: var(--s-3); }
+.export-body .output-block { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.export-body .output-wrap { flex: 1 1 auto; }
+.export-body .export-actions { margin-top: auto; }
 
 /* Monitor: label + value rows on one grid so labels, inputs and the chart share
    one left edge. One field per line when the Monitor card is narrow (3-column
@@ -541,11 +538,11 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 .measure-actions { margin: 0; }
 .live { display: flex; gap: var(--s-5); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); }
 .live strong { color: var(--text); font-size: var(--fs-base); }
-#traceChart { display: block; width: 100%; height: 112px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); margin-top: var(--s-3); }
+#traceChart { display: block; flex: 1 1 112px; margin-top: var(--s-3); }
 .metrics { margin-top: var(--s-3); }
 
 /* Export */
-.export-actions { margin-top: var(--s-3); align-items: center; }
+.export-actions { align-items: center; }
 .split-download { position: relative; display: inline-flex; }
 .split-download #dlCsvBtn { border-radius: var(--radius-md) 0 0 var(--radius-md); }
 .split-arrow { border-radius: 0 var(--radius-md) var(--radius-md) 0; border-left: 1px solid rgba(0, 0, 0, .25); padding: 5px 8px; }
@@ -560,10 +557,10 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
 
 /* Debugging */
 .log-panel { resize: both; overflow: auto; min-height: 130px; }
+.log-output { flex: 1 1 auto; }
 .log {
-  margin: 0; min-height: 88px; max-height: 180px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md);
-  padding: var(--s-3) var(--s-4); font: var(--fs-sm)/1.45 var(--font-mono); color: var(--text);
+  margin: 0; flex: 1 1 112px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--fs-sm)/1.45 var(--font-mono); color: var(--text);
 }
 
 /* Self-test + footer */
@@ -594,9 +591,6 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   }
   .devtable td.mono { white-space: normal; overflow-wrap: anywhere; }
 }
-@media (max-width: 820px) {
-  #traceChart { height: 120px; }
-}
 @media (max-width: 660px) {
   .topbar { padding: var(--s-2) var(--s-3) var(--s-3); }
   .section-nav {
@@ -625,7 +619,7 @@ input:focus, select:focus { outline: 2px solid var(--accent-dim); outline-offset
   .x-btn { width: 36px; height: 36px; }
   .theme-toggle, .theme-opt { width: 34px; height: 34px; }
   .nav-arrow { height: 40px; }
-  input, select { min-height: 38px; }
+  input, select, textarea { min-height: 38px; }
   .devtable input[type="radio"] { width: 20px; height: 20px; }
   .output-tools .btn { min-height: 32px; }
   .chip-x { width: 30px; height: 30px; font-size: 16px; }
