@@ -147,7 +147,7 @@ answers `hello`, FW-08).
   column (one column below 700 px). Live values are left-aligned with the
   fields and chart instead of being pushed to the right edge.
 
-## Shared 3-column template at 900 px, Setup Help interim row, picker and placeholder fixes (2026-12-27, round 6)
+## Shared 3-column template at 900 px, Setup Help interim row, picker and placeholder fixes (2026-12-27, round 6; Setup Help strip, hardware table max-height, copy overlay and Session notes card superseded in round 7)
 
 - **3 columns at 900 px with one shared template.** All three sections use
   the same columns at every width: `minmax(0, 1fr) minmax(0, 1.2fr)
@@ -209,6 +209,84 @@ answers `hello`, FW-08).
   risk remains until checked on a real touch device.
 - **Merge gate.** Not merged: preview only until real hardware runs and Kai
   approves.
+
+## Round 7 — steps in Setup Help, growing hardware list, notes in Export, one heading rule, static Copy/Clear row, shared output box (2026-12-28, round 7)
+
+- **Steps joined into Setup Help.** The full-width `#connectPrep` strip above
+  the Firmware/Device/Setup Help cards is gone (`.prep`, `#prepMock`
+  removed). The Setup Help card now opens with `Steps: put the board in
+  download mode, press Select, then pick a .bin and flash.`, followed by the
+  `Download mode:` paragraph with the BOOT/RESET keys. The transport-mode
+  `(?)` moved to the Setup Help card header; the mock-mode note stays in the
+  card (`#infoMockNote`). Setup Help keeps its own full-width row in the
+  700–899 px interim layout. Rejected: keeping a helper strip above the
+  grid.
+- **Hardware list grows with the card.** `.hardware-stack` is a flex column
+  and `.component-table-wrap` uses `flex: 1 1 132px; min-height: 132px`
+  (no max-height) instead of a fixed 132 px cap. The list fills the space the
+  row already has, so `Selected:` sits at the card bottom padding and the
+  Identity/Record cards still set the row height — the list never pushes the
+  row taller. Measured idle: table 185 px with no scrollbar (all six rows) at
+  1240/1200/1100/880/760/700 px; 185 px with a scrollbar (wrapped rows,
+  scroll 216 px) at 900 px; 132 px minimum with a scrollbar (scroll 146 px,
+  ~4 rows) in the single-column layout at 699/390 px. The 12 px accent
+  scrollbar and keyboard row focus are kept. `build-chips` flex basis is
+  120 px so `Selected: none` stays on one line at 900 px. Kai's 132 vs
+  170 px decision is no longer binding at ≥ 700 px; the 132 px floor still
+  applies in the single-column layout.
+- **Session notes moved into Export.** The full-width Session notes card is
+  removed (`area-notes` gone); Session is Hardware build, Identity and
+  Record in the shared tracks (interim: Record full row; 1 column below
+  700 px). Export now has two sub-blocks: **Session notes** first, then
+  **Export output**. The note is the same field `#s-note`, now a two-row
+  `<textarea>` with a `(?)` help in the sub-block heading; its value is
+  still saved in the session JSON only (`session.note`), never in the CSV
+  rows. The Download split button and Export `(?)` sit in the bottom action
+  row (`margin-top: auto`); all three Data cards stay equal height and the
+  columns still line up across sections.
+- **One heading rule.** Audit found `.subsection-title` (Hardware build,
+  Identity, Record) at 12 px / weight 650 / uppercase / 0.04 em letter
+  spacing / muted, `.board-title` (Firmware, Device, Setup Help) at 12.5 px /
+  600 / sentence case / text colour, and the Data card summaries (Monitor,
+  Export, Debugging) inheriting the 14 px section heading style. All card
+  and sub-block headings now share one rule: sans family, 13 px, weight 600,
+  no uppercase, letter-spacing 0, text colour, line-height 1.3. Section
+  headings (Device, Session, Data) stay 14 px / 600. Monospace stays only on
+  `code`, `.mono`, `.log` and the `kbd` keys; buttons, inputs and the new
+  textarea inherit the sans body font.
+- **Copy and Clear are static tool rows, not overlays.** The old
+  top-right overlay with the collapsing icon-only Copy button is removed.
+  Copy (Export and Debugging) and Clear (Debugging) are now labelled
+  `btn btn-small` buttons in a right-aligned `.output-tools` row directly
+  above the output box, always visible. Same height (24 px), padding, font
+  size, weight, border width and radius (Copy 65 px wide, Clear 48 px);
+  same 14 px copy icon; Copy carries the 2 px help underline like other
+  help buttons because it has a tooltip, Clear keeps the danger ghost
+  border. They never overlap log or output text. Tool button tooltips open
+  above the tool row (over the card header or the gap above it), never over
+  the box text; `(?)` help panels are clamped to the trigger's card width
+  and kept inside the card when it fits, otherwise inside the viewport
+  (`max-width: min(340px, calc(100vw - 16px))`, card width − 8 px).
+  Verified at 900, 760 and 390 px: all panels in the viewport; Copy/CSV
+  help not over the boxes.
+- **One output-box rule for Monitor, Export, Debugging.** `.output-box`
+  sets identical border, radius (6 px), background (`var(--bg)`), padding
+  (6 px 8 px) and `min-height: 112px` on `#traceChart`, `#exportBuildPreview`
+  and `#log`. Data card bodies are flex columns (with `::details-content`)
+  so each box fills the card height: idle at 900 px boxes are 112 / 271.8 /
+  401.2 px in 479.2 px cards, actions row bottom gap 9 px; at 1240 px
+  112 / 166.8 / 296.2 in 374.2 px cards; at 880 px 112 / 226.8 / 112 in
+  434.2 / 434.2 / 190 px cards; at 390 px 112 / 112 / 112. The canvas keeps
+  its deliberate `#0d1014` dark fill inside the same themed frame (padding
+  ring); `drawChart` now uses the content box (canvas minus padding and
+  border) so the plot is not scaled. Log `max-height: 180px` removed.
+- **Unverified in this pass.** The flex fill of the Data cards uses
+  `::details-content` (Chromium 131+). In browsers without it (Firefox 151,
+  Safari) the boxes keep the shared minimum height but do not stretch and
+  the Export action row is not bottom-justified — not tested there. Tool
+  tips above the tool row can cover part of the card header text while
+  shown. Real hardware, touch and the remaining round-6 open items are
+  unchanged.
 
 ## Future roadmap — low priority, unvetted/unscoped
 

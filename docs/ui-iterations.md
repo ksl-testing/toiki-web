@@ -1707,3 +1707,306 @@ record".
   under `/tmp/pw` (outside the repo); no project files or dependencies were
   added. The local Python server used for local checks is stopped after the
   pass.
+
+## Round 7 — 2026-12-28: steps in Setup Help, growing hardware list, notes in Export, one heading rule, static Copy/Clear row, shared output box
+
+Kai reviewed the pass-6 preview screenshots (six images: Device strip, Session
+hardware card at 900, Data at 1100, Export help, Debugging hover copy twice).
+Pass 7 answers items 1–6 on `ui/device-confirm-stack-alt`, preview only: no
+merge, no PR, `main` and production untouched.
+
+### A. Device: steps joined into Setup Help
+
+**Feedback:** the full-width `Steps: put the board in download mode, press
+Select, then pick a .bin and flash.` strip above the three Device cards goes
+away; the steps go inside Setup Help as its opening content, with the
+Download mode help below or integrated. Setup Help keeps the solo full-width
+row in the interim layout.
+
+**Decision / change:** `#connectPrep` (`.prep`, `.prep-mock`, `#prepMock`)
+is removed from the page and from `applyMode()`. The Setup Help card body is
+now:
+
+1. `Steps: put the board in download mode, press Select, then pick a .bin and flash.` (`.mode-info-text`)
+2. `Download mode: To update the device's image, hold BOOT, tap RESET, release BOOT, then press Select and pick the USB serial port.` (`.mode-info-text`, `<kbd>` keys)
+3. `#infoMockNote` (mock mode only): `Mock mode: no board or download mode is needed. Press Select to add the simulated device; files are marked -mock.`
+
+The transport-mode `(?)` (`#setupHelpBtn`, "Select talks to a real Feather
+over WebSerial. Mock is a test mode…") moved to the Setup Help card header.
+`#firmwareGrid` has three children only: `area-image`, `area-devices`,
+`area-info`; the interim areas are still `"image devices" / "help help"`, so
+Setup Help keeps its own full-width row at 700–899 px. The Device section
+grid is now the first element under the section summary.
+
+### B. Hardware build card uses the card height
+
+**Feedback:** `Selected: none` sat at the bottom with empty space; the device
+list should have a minimum number of visible rows and grow to fill the
+remaining card height, without pushing the row taller, and without clipping
+rows or the scrollbar.
+
+**Decision / change:** `.hardware-stack` is a flex column
+(`flex: 1 1 auto`), and `.component-table-wrap` changed from
+`max-height: 132px` to `flex: 1 1 132px; min-height: 132px` (no max-height).
+The card row height is still set by Identity/Record; the table takes the
+space left over, so `Selected:` sits at the card bottom padding (9 px
+including card border). `.build-chips` basis is 120 px so `Selected: none`
+stays on one line at 900 px.
+
+Measured idle (deployed), table wrap height / content height:
+
+| Width | Table wrap | Scroll content | Scrollbar | Rows at rest |
+|---|---|---|---|---|
+| 1240, 1200, 1100, 760, 700 | 185 px | 183 px | none (all six fit) | 6 |
+| 880 | 185 px | 183 px | none | 6 (single-line rows in the 378 px card) |
+| 900 | 185 px | 216 px | yes | ~4.5 (wrapped rows) |
+| 699, 390 (1 column) | 132 px | 146 px | yes | ~4 |
+
+The 12 px accent scrollbar CSS, `tabindex="0"`, keyboard row focus and mouse
+scroll are unchanged. In the selftest, the hardware card rows stay equal
+height with Identity/Record (290/290/290 at 900 px with three chips
+selected); with no chips selected the list grows from 132 to 172 px inside
+the 290 px row.
+
+### C. Session notes moved into Export
+
+**Feedback:** remove the full-width Session notes card; Session becomes
+Hardware build, Identity, Record only. Export gets two sub-blocks: Session
+notes (its textarea) first, then the Export output block (stack id,
+components, Download + `(?)`). Bottom-justify Download and `(?)`; keep equal
+heights and column alignment across the three Data cards.
+
+**Decision / change:** `area-notes` and the Session notes card are removed
+from `#sessionGrid` (areas `"hardware identity record"`; interim
+`"hardware identity" / "record record"`; 1 column below 700 px). Export
+(`#export > .export-body`) is a flex column with two `.sub-block` children:
+
+1. `.notes-block` — heading `Session notes` + `(?)` help, and `#s-note` as a
+   two-row `<textarea rows="2">` (same id, same placeholder `Optional
+   session note`, same `session.note` value in the JSON, still not in the CSV
+   rows; autosave/restore unchanged).
+2. `.output-block` — heading `Export output`, the Copy tool row, and
+   `#exportBuildPreview` (canonical stack id + components).
+
+The Download split button and `#exportHelpBtn` stay in `.export-actions`
+and sit in a bottom action row (`margin-top: auto`): measured bottom gap
+9 px inside the Export card at every tested width (7 px at 390 px where the
+card owns its height). Data cards stay equal height (1240 and 1200: 374.2 px;
+1100: 434.2 px; 900: 479.2 px) and the three sections still line up on the
+shared column edges.
+
+### D. Font audit
+
+**Rule found:** card headings were three different styles:
+
+- `.board-title` (Firmware, Device, Setup Help): sans, 12.5 px, weight 600,
+  sentence case, text colour.
+- `.subsection-title` (Hardware build, Identity, Record): sans, 12 px,
+  weight 650, `text-transform: uppercase`, `letter-spacing: .04em`, muted.
+- Data card summaries (Monitor, Export, Debugging): inherited `.panel >
+  summary` (14 px, weight 600, sentence case), same as the Device/Session/Data
+  section headings.
+
+**Changed:** one rule for every card and sub-block heading —
+`.board-title, .subsection-title, .sub-title, .data-grid .panel > summary
+.panel-title { font-family: var(--font-sans); font-size: var(--fs-base);
+font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text);
+line-height: 1.3 }` — 13 px / 600 / sentence case for all ten headings
+(Firmware, Device, Setup Help, Hardware build, Identity, Record, Monitor,
+Export, Debugging, Session notes, Export output). Section headings (Device,
+Session, Data) stay 14 px / 600.
+
+**Body, labels, monospace:** body 13 px sans; labels and field notes 12 px
+sans; inputs, selects, buttons inherit sans; the new textarea uses
+`font: inherit` (13 px sans) — no monospace form fields; monospace remains
+only on `code`, `.mono` (12 px), the `.log` pre (12 px / 1.45) and the
+`<kbd>` keys (11 px). Removed the `.prep` font overrides with the strip; no
+other stray font-family or font-size overrides were found (`.help-pop` 12.5
+px sans, pills 11 px sans, build chips 11 px sans).
+
+### E. Copy/Clear and tooltip styling
+
+**Feedback:** the hover copy button overlapped the log text, the icon
+overlapped the label, tooltips were clipped by the card edge and the `(?)`
+help ran off the card.
+
+**Decision / change:**
+
+- The overlay is gone: `.output-tools` is a static, right-aligned row above
+  the output box (inside `.output-wrap`, before `#exportBuildPreview` /
+  `#log`). It is always visible at rest (no hover-reveal, no collapsing
+  label). Copy and Clear are labelled `btn btn-small` buttons: same height
+  24 px, padding 2 px 8 px, 12 px / 600 font, 1 px border, 6 px radius;
+  Copy 65 px wide with the 14 px copy icon, Clear 48 px with the danger
+  ghost border. Copy keeps the 2 px dashed help underline used by Download
+  and other help buttons; Clear has no tooltip. Nothing overlaps the box
+  text at any width.
+- Tool-button tooltips (Copy CSV, Copy log) open above the tool row and are
+  clamped to the viewport, so they never cover the log or output box text;
+  they can overlap the card header (or the gap above the card) while shown.
+  Measured at 900, 760 and 390 px: `coversBox: false` for both Copy
+  tooltips.
+- `(?)` help panels: `position()` now caps `max-width` to the trigger card
+  width − 8 px (also `min(340px, 100vw - 16px)` in CSS) and clamps left/top
+  into the card when the card fits in the viewport, otherwise into the
+  viewport. Measured: all panels inside the viewport at 900/760/390 px; the
+  Export `(?)` panel stays inside the 316 px Export card at 900 (296–604 px)
+  and the 722/700 px Debugging card at 760; at 390 the long Export panel is
+  338 px wide inside the card width, clamped to the viewport when the card
+  is scrolled off-screen. Selftest clicks five `(?)` buttons and checks
+  viewport/card containment.
+
+### F. Output box sizing and styling
+
+**Feedback:** Monitor plot, Export output box and Debugging log differed in
+height, border, radius, background and fill of the card; give them one rule,
+fill width and height, bottom-align action rows, no clipping or giant empty
+boxes.
+
+**Decision / change:** one `.output-box` rule on `#traceChart`,
+`#exportBuildPreview` and `#log`: `width: 100%; min-height: 112px; padding:
+6px 8px; border: 1px solid var(--border); border-radius: var(--radius-md);
+background: var(--bg)`. Data card bodies are flex columns
+(`.data-grid > .panel` flex, `::details-content` flex, `.panel-body` flex),
+so each box grows to fill the card height; `.export-body .export-actions`
+uses `margin-top: auto`; `.log` lost its 180 px max-height and 88 px minimum
+and is `flex: 1 1 112px`; the canvas is `flex: 1 1 112px` and `drawChart()`
+now draws in the content box (canvas rect minus padding and border). The
+Monitor plot keeps its deliberate `#0d1014` dark fill inside the same themed
+frame (6 px top/bottom, 8 px left/right ring); the old 120 px rule at ≤ 820 px
+is removed.
+
+Measured idle (deployed), box heights and card heights:
+
+| Width | Monitor plot | Export output | Debugging log | Card heights (Monitor / Export / Debugging) |
+|---|---|---|---|---|
+| 1240, 1200 | 112 | 166.8 | 296.2 | 374.2 / 374.2 / 374.2 |
+| 1100 | 112 | 226.8 | 356.2 | 434.2 / 434.2 / 434.2 |
+| 900 | 112 | 271.8 | 401.2 | 479.2 / 479.2 / 479.2 |
+| 880, 760, 700 | 112 | 226.8 | 112 (own full row) | 434.2 / 434.2 / 190 |
+| 699, 390 | 112 | 112 | 112 | 417.4 / 319.4 / 190 (699), 430.2 / 315.4 / 186 (390) |
+
+No horizontal overflow in any box; the Export action row bottom gap is 9 px
+(7 px at 390).
+
+### G. Pass-6 behaviour kept
+
+- Shared column template `minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr)`:
+  3 columns at ≥ 900 px, interim 700–899 px (card 3 full row: Setup Help,
+  Record, Debugging), 1 column below 700 px; no `@container` rules.
+- Column alignment across Device/Session/Data at 1240/1200/1100/900/880/
+  760/700 (left edges and widths identical across sections, measured).
+- Short placeholders with full examples in `(?)`: Endpoint
+  `/dev/cu.usbmodem` (111 px text in 162 px inner width at 900, 210 px at
+  390), Session notes `Optional session note` (126 px in 280 px at 900,
+  336 px at 390, 352 px at 760); no clipping.
+- `node --check app.js` exit 0; Mock flow (in-page confirm, flash, M-02
+  short run fail, M-03 10 s pass, CSV/Trace/JSON download, CSV copy, log
+  copy + clear) at 900 and 390 with 0 dialogs and 0 page errors.
+- Local server stopped after the pass (PID file `/tmp/http3001.pid`).
+
+### H. Selftest changes (95 → 98 tests) and validation snapshot — round 7
+
+**Selftest updates:** Setup Help steps-first test (replaces Download-mode
+first); no `.prep/#connectPrep/#prepMock`; Session has three areas and no
+Session notes card; notes in Export as first sub-block (second Export output)
+with `<textarea>`; JSON carries the notes value; Firmware group has three
+cards and no strip; hardware list min-height 132 / flex-grow / grows in the
+row / `Selected:` at card bottom / equal card heights; heading rule for all
+10 headings; Copy/Clear static row, same size, above box, no overlap; chart
+size in content box; output-box shared rule + fill + Export actions bottom;
+five `(?)` panels contained; hardware table columns/role/rows unchanged.
+
+**Commands and results:**
+
+- `node --check app.js` → exit 0.
+- Local selftest (`http://127.0.0.1:3001/?selftest=1`, 900 × 900, temporary
+  headless Chromium): **98 PASS / 0 FAIL**, title `SELFTEST PASS`.
+- Deployed selftest (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`,
+  900 × 900): **98 PASS / 0 FAIL**, title `SELFTEST PASS`.
+- Mock flow, local and deployed, 900 × 900: 14 steps OK, 0 dialogs, 0 page
+  errors; in-page confirm → "Flash complete — boot banner seen. Reconnect +
+  identify before the next flash or backup."; M-02 1.7 s expected 50
+  `done — fail`; M-03 10 s `done — pass`; CSV 41 lines, 24 columns; Trace
+  CSV 2 files; JSON schema 3, 2 stops; copy CSV and copy log succeeded;
+  Clear emptied the log. Mock flow at 390 × 900 (local and deployed): 0
+  dialogs, 0 page errors; CSV 40–41 lines, 24 columns.
+- Overflow (deployed, idle): `document.scrollWidth === clientWidth` at 1240,
+  1200, 1100, 900, 880, 760, 700, 699 and 390 px. Page heights 1061 (1240,
+  1200), 1121 (1100), 1166 (900), 1690 (880), 1728 (760, 700), 2379 (699),
+  2479 (390) — the 900 px page is 176 px shorter than round 6 (1342) because
+  the helper strip and the Session notes row are gone and the three Session
+  and Data cards now share rows.
+- Column widths (deployed): 1240 `369.4 / 443.3 / 369.4`; 1200
+  `356.9 / 428.3 / 356.9`; 900 `263.1 / 315.8 / 263.1`; interim 880
+  `378.2 / 453.8 / 842`, 760 `323.6 / 388.4 / 722`, 700 `296.4 / 355.6 /
+  662`; 699/390 single `661 / 661` and `364 / 364`. Left edges and widths
+  identical across all three sections at every width (`aligned: true`).
+  Backup = Select button bottoms equal at 1240/1200/1100/900/880/760/700
+  (236.4, 236.4, 236.4, 236.4, 215.6, 236.4, 236.4); differ at 699/390
+  (cards stacked) as before.
+- Fonts (deployed computed): all card and sub-block headings sans, 13 px,
+  weight 600, `text-transform: none`, `letter-spacing: normal`, text colour.
+- Output boxes (deployed): identical border, radius 6 px, background,
+  padding 6/8 px, min-height 112 px; heights per the table in F.
+- Copy/Clear (deployed): Copy 65 × 24 px, Clear 48 × 24 px, icon 14 × 14 px;
+  tool rows 24 px above the boxes.
+
+**Deployment:** code commit `feeac4e` on `ui/device-confirm-stack-alt`
+(deployment `31c4192e-b98d-4e98-9ac4-7214334e0045`, short `31c4192e`, build
+and deploy success 2026-12-28T04:26:20Z, aliased to
+`https://ui-device-confirm-stack-alt.toiki-web.pages.dev`, URL
+`https://31c4192e.toiki-web.pages.dev`). Deployed hashes match local:
+`app.js` `6f6d4020223334d9…`, `styles.css` `543785ab251bdf3d…`, `/` (index)
+`3bbd48ea46f09d5e…` (fetched with `Cache-Control: no-cache`; `/index.html`
+308-redirects to `/`).
+
+**Screenshots refreshed from the deployed pass-7 build** in
+`docs/ui-review-alt/` (full page unless noted): `desktop-900-idle.png`,
+`desktop-900-connected.png`, `desktop-900-confirm.png`,
+`desktop-900-flashed.png`, `desktop-900-selftest.png`,
+`desktop-900-data-hover.png` (viewport, Debugging Copy hover with tooltip),
+`mobile-390-idle.png`, `mobile-390-connected.png`,
+`mobile-390-confirm.png`, `mobile-390-flashed.png`,
+`mobile-390-selftest.png`, `mobile-390-export.png` (viewport, Export two
+sub-blocks), `mobile-390-debug-hover.png` (viewport, Copy hover + tooltip).
+Viewed from the deployed build: `desktop-900-idle.png`,
+`desktop-900-data-hover.png`, `mobile-390-idle.png`, `mobile-390-export.png`,
+`mobile-390-debug-hover.png`. They show 3 columns at 900 and 1 column at 390;
+Setup Help with Steps then Download mode and the header `(?)`; Hardware build
+with the list grown and `Selected: none` on one line; Export with Session
+notes then Export output and the bottom Download row; Copy/Clear in a row
+above the box; identical headings; the dark Monitor plot in the same frame.
+
+### I. Unverified / open — round 7
+
+- Real hardware flash/backup and real CDC measurement were not exercised (no
+  board); all flow checks are mock.
+- Touch (`hover: none`, `pointer: coarse`): chip × target, table touch
+  scroll, stacked device cards and the Copy/Clear rows (present at all widths
+  here) were not observed on a real touch device.
+- `::details-content` flex fill (Chromium 131+) is what stretches the Data
+  output boxes and bottom-justifies the Export action row; Firefox 151 and
+  Safari were not tested and would keep the 112 px boxes without filling.
+- Copy/Clear tooltips open above the tool row; when the card is at the top of
+  the viewport they can overlap part of the card header (not the box text).
+  The long Export `(?)` panel is 338 px wide at 390 px and stays in the
+  viewport; when the card is scrolled off-screen it is clamped to the
+  viewport, not the card.
+- Hardware list: at 900 px wrapped rows leave the bottom row partly visible
+  at the scroll fold; in one column (699/390) the 132 px floor shows about
+  four rows. The headless browser uses overlay scrollbars, so the 12 px
+  accent bar was verified by CSS values, not seen on screen.
+- Fonts: the headless Chromium font is wider than system UI fonts. Identity
+  fits one line at 900 px in the headless font; a much wider font could still
+  trigger the two-line stack at 900 px by design.
+- Hardware table role column hidden at all widths; BOM ids A4–A6 assumed in
+  list order; 3+ connected devices/long names untested; widths between the
+  measured ones and fractional zoom untested.
+- BLE MIDI and Wi-Fi LAN RTP remain recorded identity fields only; USB modes
+  scoping note only.
+- Not tested: `localStorage` sessions saved in pass 6 with a note (textarea
+  restore uses the same id/value path and selftest covers the JSON value).
+- Background: the temporary headless Chromium and its libraries stay under
+  `/tmp/pw` (outside the repo); no project files or dependencies were added.
+  The local Python server used for local checks is stopped after the pass.
