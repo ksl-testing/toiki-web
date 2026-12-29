@@ -2010,3 +2010,286 @@ above the box; identical headings; the dark Monitor plot in the same frame.
 - Background: the temporary headless Chromium and its libraries stay under
   `/tmp/pw` (outside the repo); no project files or dependencies were added.
   The local Python server used for local checks is stopped after the pass.
+
+## Round 8 — 2026-12-29: hardware list fits its entries, selected bubbles stack upward, Copy/Clear below boxes, 30 px data row grid, themed chart, 15 s M-02 starter, font audit
+
+Kai tested the round-7 preview and sent feedback on the Session/Data screen
+(screenshot at 1184 px, light theme): the hardware list gives itself extra
+space instead of only what the entries need and fills the card width; there
+should be room under the table for upward-filling bubbles, one per selected
+part; Copy / Copy+Clear should sit below the table or box when not embedded in
+them; the starter rows of Monitor, Export and Debugging do not line up; the
+chart readout has artifacts and should be a grid over a transparent base with
+a semi-transparent background that works in dark, light and sepia; the 60 s
+M-02 starter is too long; and font family/size/weight/case should be
+consistent. Pass 8 answers those items on `ui/device-confirm-stack-alt`,
+preview only: no merge, no PR, `main` and production untouched.
+
+### A. Hardware build list only as tall as its entries; stroke width cap; upward-filling bubbles
+
+**Feedback:** max space for the stack should not mean extra space when it is
+not warranted (filtered entries, or all entries with the last one visible).
+The table should have a max width that sets its content size instead of
+filling the card, and room should stay under the table for bubbles that fill
+upward, one per selected item, each removable on its own.
+
+**Decision / change:**
+
+- `.hardware-stack` has a 336 px border-box max width (= 320 px content with
+  8 px body padding), so the search row, table and bubbles share one 320 px
+  column on wide cards and stop at the card edge on narrow ones.
+- `.component-table-wrap` no longer has `min-height: 132px` or `flex: 1 1
+  132px`. It is `flex: 0 0 auto; max-height: 224px; overflow-y: auto` (x is
+  hidden): height equals the visible rows (filtered or all, last entry
+  visible) and only scrolls when entries exceed six wrapped rows. The table
+  font is 12 px (was 12.5 px).
+- `Selected:` sits at the card bottom (`margin-top: auto` on `.selected-block`).
+  Bubbles are `.build-chip` rows in a `column-reverse` flex column: one per
+  row, full column width, name left, Adafruit model right-aligned, × at the
+  right. `#selectedNone` ("Selected: none") shows in the bottom label row
+  only while nothing is picked; `#clearComponentsBtn` (`Clear all ×`) is now
+  danger ghost like the other Clear buttons.
+- Where the Session row has height to spare, one bubble sits lower than three
+  and the stack fills upward from the bottom. Where the wrapped table at
+  900 px or several bubbles exceed the row (set by Identity/Record), the
+  Session row grows equally for Hardware build, Identity and Record instead
+  of clipping.
+- Selftest with no chips: 6 rows fit with no scroll at every width — wrap
+  144 px at 1240/1200/1100/880/760/700/699/390 px, 194 px (wrapped rows) at
+  900 px; width 320 px at 1240–1200, 308 at 1100, 306 at 760, 278 at 700,
+  245 at 900. Filtered to `bmp5`: wrap 26 px (one row). Cards (none): 282 px
+  at 1240–700, 302 px at 900, 252/282/282 px at 699/390 (one column, cards
+  not paired). Bubbles at 1240: 0 → 282 px cards, 1 → 282 px (bubble anchored
+  at the card bottom), 3 → 337.8 px cards; at 900: 0 → 302.2, 1 → 328.2,
+  3 → 388.2 px; card-bottom gap to `Selected:` 9 px in every state.
+
+### B. Copy / Clear below each box and consistent everywhere
+
+**Feedback:** put Copy and Copy/Clear below the table/box if they are not
+embedded in the Debugging or Export output boxes; check every Copy and Clear
+on the screen, including Session notes, Export output and Debugging.
+
+**Decision / change:** the `.output-tools` row moves from above the box to
+below the box in all three places, and Session notes gains its own pair:
+
+| Block | Box | Tools below the box |
+|---|---|---|
+| Session notes | `#s-note` textarea | `#copyNoteBtn` Copy, `#clearNoteBtn` Clear |
+| Export output | `#exportBuildPreview` | `#copyCsvBtn` Copy |
+| Debugging log | `#log` | `#copyLogBtn` Copy, `#clearLogBtn` Clear |
+
+All five are `btn btn-small`, 24 px tall, 12 px sans, same padding, radius,
+border width and hover rule; Copy buttons carry the 14 px `copy-icon` and
+the 2 px help underline, Clear buttons have no icon and use the danger ghost
+border (`btn-danger-ghost`, also applied to hardware `Clear all ×`). Copy on
+Session notes copies the note textarea (logs "Session note copied to
+clipboard."); Clear empties the textarea and persists. Copy/Log help texts
+no longer say "hover over it and it expands". Tool-button tooltips now open
+below the tool row (so they never cover the box now that the buttons are
+below it); only when the viewport bottom has no room do they move above the
+row, and only if that clears the box, else they clamp to the viewport
+bottom. Measured at 900/760/390 px: Copy/Clear on note, CSV and log all sit
+below their box, tooltips `coversBox: false` and inside the viewport.
+
+### C. One 30 px data row grid — Monitor, Export, Debugging line up
+
+**Feedback:** no straight lines between the starter rows of Monitor, Export
+and Debugging; a line-height fix for styling consistency.
+
+**Decision / change:** tokens `--data-row: 30px` and `--data-line: 30px`
+(26 px control/row + 4 px gap).
+
+- Monitor `.field` rows are `min-height: 30px` with row gap 0 (controls stay
+  26 px, centred, so the visual gap between controls is still 4 px).
+- Export `.sub-head` rows are `min-height: 30px; margin-bottom: 0`.
+- Text lines inside the three output boxes use `line-height: 30px` with no
+  vertical box padding (`.output-box` padding `0 8px`); `.build-preview`
+  lines lost their 1 px margins; `.log` lost its 1.45 line-height.
+- Result: first-row centres at 1240 px are 690.4 / 690.4 / 691.4 px
+  (Monitor field / Export Session-notes head / Debugging first log line);
+  at 900 px 710.6 / 710.6 / 711.6 px; row step in Monitor is 30 px. In the
+  interim layout Monitor and Export share the row (880 px: 1058.6 / 1058.6,
+  Debugging on its own row at 1510.0; 760 px: 1096.9 / 1096.9, 1548.3). In
+  one column the cards are stacked, so alignment is per card.
+
+### D. Monitor plot: transparent gridded canvas on a semi-transparent theme background
+
+**Feedback:** a gridded layout over a transparent base with a semi-transparent
+background colour that works in dark, light and sepia for the to-be-populated
+readout; remove the artifact.
+
+**Decision / change:** `.output-box` background is now
+`color-mix(in srgb, var(--bg) 72%, transparent)` for all three boxes. The
+Monitor canvas clears to transparent (no `#0d1014` fill) and draws directly on
+that box: a 30 px square grid, the baseline and the trace, all coloured from
+CSS variables at draw time (`--border`, `--text`, `--muted`, `--accent`,
+`--surface`). `initTheme()` calls `drawChart()` on every theme change so the
+plot follows dark / light / sepia / auto. The empty state (title, wrapped
+hint, protocol line) sits on the same 30 px row grid on a semi-transparent
+theme-surface plate (`--surface` at 0.9 alpha, 1 px `--border` stroke) that
+hides the grid behind the text; in a short 112 px box with wrapped lines the
+band height tightens so nothing clips. The hint and protocol lines wrap to the
+plot width; `EMPTY_CHART_PROTOCOLS` is shortened from "M-02 at-rest null ·
+M-03 gentle breath" to "M-02 at-rest null · M-03 breath" so it fits one line
+at 900 px. Selftest checks: canvas corner pixel alpha 0 (transparent), box
+background alpha 0.72, and `chartColors()` text/surface differ between dark,
+light and sepia. Viewed from the deployed build in light theme (screenshots)
+and locally at 900/390: grid and plate are readable, no line runs through
+text, no clipped hint.
+
+### E. M-02 starter duration 15 s (was 60 s)
+
+**Feedback:** 60 s of starter data is too long; pick a much shorter default
+for M-02 at-rest null, keep the field editable, say what and why.
+
+**Decision / change:** `DEFAULT_DURATION_S = { "M-02": 15, "M-03": 10 }` in
+`app.js`; the M-02 option now reads `M-02 · at-rest null (15 s)`, the
+Duration input defaults to `value="15"`, and the Test change handler and
+`startMeasure` fallback use the table. The field stays editable (min 2,
+max 300). Why 15 s: at the 50 Hz mock/expected bench rate it gives 750 samples
+— enough to see the at-rest noise floor and short-term drift for the M-02
+p-p ≤ 0.11 hPa gate — while cutting the wait to a quarter of the old run;
+M-03 keeps the ~10 s gentle-breath window. Selftest: the Test-change test
+expects 15 and 10, the duration gate tests now use 12 s and 14 s against a
+selected 15 s, and the mock trace fixtures use 15 s (750 samples). The Mock
+flow's first run reads Duration 15 without touching the field.
+
+### F. Font audit across the screen
+
+**Feedback:** font consistency and sizing across areas; emphasis/font type/
+family consistency.
+
+**Decision / change:** one sans family (`--font-sans`), with these tiers —
+section headings Device/Session/Data 14 px/600 (unchanged from pass 7); all
+card and sub-block headings 13 px/600 (pass-7 rule kept); labels, values,
+helper text, chips, table cells, small buttons, output text and
+record/identity lines 12 px (`--fs-sm`); controls (inputs, selects,
+textareas) 12.5 px sans on 26 px rows in Session and Monitor; pills and table
+headers 11 px. Changes made: selected chips 11 → 12 px; component table
+12.5 → 12 px; component phase note 11 → 12 px; chip × 13 → 14 px (same as
+`.x-btn`); `.live strong` 13 → 12 px/600 (was the one 13 px value in the
+monitor readout); `.devtable td.mono` (MAC) and `.dev-sub` 11 → 12 px with
+col-mac 122 → 130 px; helper text under the monitor uses an 18 px line-height.
+Monospace stays only for `code`, `.mono`, the log and `kbd` (12 px). Selftest
+adds a font audit: 12 sampled text elements are the body sans family at
+12 px (log mono) with `.live strong` 600, and inputs/select/textarea are
+12.5 px sans with 26 px rows in Monitor/Session.
+
+### G. Pass-7 behaviour kept
+
+3 columns at 900 px and wider, interim 2-track rows 700–899, one column below
+700, shared column tracks and aligned edges, Setup Help steps + Download
+mode, Device/Session/Data order, Monitor/Export/Debugging order, one heading
+rule, shared output box rule, `(?)` panels clamped to card/viewport, in-page
+confirm, shared device, owned-part picker, canonical stack id, export schema
+v3 unchanged, selftest passing. Device table: MAC column widened to 130 px
+for the 12 px mono value; still no horizontal scroll at any measured width
+(`sw == cw` at 1240/1200/1100/900/880/760/700/699/390).
+
+### H. Selftest changes (98 → 103 tests) and validation snapshot — round 8
+
+Removed/replaced: the pass-7 "132 px min, grows to fill" test, its growth
+gaps and "Selected sits at the card bottom" phrasing, the 60 s fixtures and
+gates (now 15 s), the "row above the box" copy assertions. Added: hardware
+fit (content height ≤ cap, all six visible with no scroll, one filtered row
+= 26 px, width cap 320 px), bubble stack (one per row, below table, anchored
+to card bottom, upward where the row has spare height, grow-otherwise-equal,
+no clipping), Copy/Clear below each box with five consistent buttons
+(incl. Session notes), 30 px row/line grid and first-row alignment, transparent
+themed chart with theme-difference check, font audit, and a keyboard/mouse
+scroll test that temporarily caps the list at 48 px (since six parts now fit).
+
+- `node --check app.js` exit 0.
+- Local selftest (`http://127.0.0.1:3001/?selftest=1`, temporary headless
+  Chromium 131): 900×900, 1240×900, 760×900 and 390×844 all **103 PASS /
+  0 FAIL**, title `SELFTEST PASS`.
+- Deployed selftest (`https://ui-device-confirm-stack-alt.toiki-web.pages.dev/?selftest=1`):
+  900×900 and 390×844 **103 PASS / 0 FAIL**.
+- Mock flow, deployed, 900×900 and 390×844: 0 dialogs, 0 page errors;
+  Duration default 15; Data Rate set to 50 Hz → M-02 **PASS** (750 samples),
+  M-03 **PASS** (750 samples); CSV 41 lines × 24 columns, stops 0/1; JSON
+  schema 3, 2 stops (`M-02:pass`, `M-03:pass`). With the default 80 Hz
+  expected rate both mock tests FAIL on the rate gate (50 vs 80 Hz), as
+  designed.
+- Deployed overflow at 1240 / 1200 / 1100 / 900 / 880 / 760 / 700 / 699 /
+  390: `scrollWidth == clientWidth` at every width; page heights 1068 / 1068
+  / 1128 / 1193 / 1696 / 1734 / 1734 / 2453 / 2555. Columns: 1240
+  `369.4 / 443.3 / 369.4`; 1200 `356.9 / 428.3 / 356.9`; 900
+  `263.1 / 315.8 / 263.1`; interim 880 `378.2 / 453.8 / 842`, 760
+  `323.6 / 388.4 / 722`, 700 `296.4 / 355.6 / 662`; all three sections share
+  the same column edges. Data cards idle: 380 px at 1240/1200 (boxes
+  112/127/302), 440 at 1100 (112/187/362), 485 at 900 (112/232/407), 440 /
+  440 / 190 at 880–700 (112/187/112), 112 px boxes in single column.
+- Copy/Clear hover check, deployed, 900/760/390: tooltips for note, CSV and
+  log Copy open below the tool row (`coversBox: false`, in viewport).
+- Hardware wrap/stack measurements, deployed/local, as in section A.
+- Weighted first-row alignment deployed, as in section C.
+
+**Deployment:** code commits `423da50` (deployment
+`c71fe669-627b-4433-a041-a749f540fe64`, short `c71fe669`) and `aaf977b`
+(deployment `63f32cca-c9ee-4d89-84e5-fda49410d2b7`, short `63f32cca`), both
+on `ui/device-confirm-stack-alt`, build and deploy success, aliased to
+`https://ui-device-confirm-stack-alt.toiki-web.pages.dev`. Docs commit and its
+deployment follow this entry (recorded in the handoff report). `aaf977b`
+wraps the chart empty-state hint to the plot width after the first 900 px
+screenshot showed the hint clipped. Deployed hashes match local: `app.js`
+`62cb090df82ebf8f…`, `styles.css` `dcc2fcfa6feeefa3…`, `/` (index)
+`7e493600c0b9fa02…` (`/index.html` 308-redirects to `/`).
+
+**Screenshots refreshed from the deployed `aaf977b` build** in
+`docs/ui-review-alt/` (full page unless noted): `desktop-900-idle.png`,
+`desktop-900-connected.png`, `desktop-900-confirm.png`,
+`desktop-900-flashed.png`, `desktop-900-selftest.png`,
+`desktop-900-data-hover.png` (viewport, Debugging Copy hover with tooltip
+below the buttons), `mobile-390-idle.png`, `mobile-390-connected.png`,
+`mobile-390-confirm.png`, `mobile-390-flashed.png`,
+`mobile-390-selftest.png`, `mobile-390-export.png` (viewport, Export two
+sub-blocks with Copy/Clear below each box), `mobile-390-debug-hover.png`
+(viewport, Copy hover + tooltip below the log). Plus local review shots at
+1184 px with 0 / 1 / 3 bubbles and the `bmp` filter, in light theme.
+Viewed from the deployed build: `desktop-900-idle.png`,
+`desktop-900-data-hover.png`, `mobile-390-export.png`,
+`mobile-390-debug-hover.png`; viewed locally: 1184 px 3-bubble and filtered
+states, 900/390 chart states. They show the hardware table sized to its
+entries with a capped width, stacked bubbles above `Selected:` and
+`Clear all ×`, Copy/Clear rows below Session notes / Export output /
+Debugging log, the first rows of Monitor, Export and Debugging on one line,
+the 30 px output line grid, the themed gridded chart with the wrapped hint
+inside the plot, the `M-02 · at-rest null (15 s)` test option (clipped inside
+the 151 px select at 900 px).
+
+### I. Unverified / open — round 8
+
+- Real hardware flash / backup / CDC measurement were not exercised (no
+  board); all flow checks are mock. Kai's next hardware step: P1 USB path with
+  only the sensor, STEMMA QT cable and ESP32-S3 board, using the updated
+  firmware bin.
+- Touch (`hover: none`, `pointer: coarse`): chip × target, table touch
+  scroll, stacked device cards, Copy/Clear touch sizes and tooltips were not
+  observed on a real touch device.
+- Hardware list scrollbar: with six parts the list fits at all measured
+  widths, so the accent scrollbar was only exercised by a temporary 48 px cap
+  in the selftest; the headless browser uses overlay scrollbars, so the
+  12 px bar was checked by CSS values, not seen on screen. Bubbles beyond the
+  row height grow the Session row equally; states above three bubbles were
+  not measured. 3+ connected devices/long names still untested.
+- At 900 px the Monitor Test select (≈151 px) clips the option text
+  `M-02 · at-rest null (15 s)` to `M-02 · at-rest null (`. The Duration field
+  still shows 15 and the option is complete at 390 px. Not changed.
+- Monitor plot theme colours, semi-transparent box background (`color-mix`)
+  and the grid were only seen in Chromium; Firefox 151 and Safari would keep
+  the 112 px boxes without filling (`::details-content`) and were not tested.
+  Dark and sepia themes were checked by `chartColors()` values and the selftest
+  pixel checks, not by screenshots; the refreshed screenshots are light theme.
+- Tooltips clamp to the viewport bottom when the tool row is at the very
+  bottom of the viewport and can briefly cover the buttons; not measured at
+  fractional zoom.
+- The log lines now use a 30 px line-height, so the same log needs more
+  vertical space than in round 7 (wrapped words at 900 px show more air).
+- M-02 starter 15 s is Kai's call to confirm (or pick another value); the
+  `(15 s)` option label clipping at 900 px is open if Kai wants it shortened.
+- BLE MIDI and Wi-Fi LAN RTP remain recorded identity fields only; USB modes
+  scoping note only.
+- Background: the temporary headless Chromium and its libraries stay under
+  `/tmp/pw` (outside the repo); no project files or dependencies were added.
+  The local Python server used for local checks is stopped after the pass.
