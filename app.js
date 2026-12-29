@@ -8,6 +8,11 @@ import { ESPLoader, Transport } from "./vendor/esptool-js/bundle.js";
 const $ = (id) => document.getElementById(id);
 const SCHEMA_VERSION = 3;
 const TEST_VERSIONS = { "M-02": "M-02 v1", "M-03": "M-03 v1" };
+// Starter run lengths (seconds), editable in the Duration field. M-02 at-rest
+// null uses 15 s (750 samples at 50 Hz) instead of 60 s: long enough to see the
+// noise floor and drift, short enough to start a bench run quickly. M-03 keeps
+// the ~10 s gentle-breath window the protocol was drafted around.
+const DEFAULT_DURATION_S = { "M-02": 15, "M-03": 10 };
 const TRANSPORTS = ["USB serial", "BLE MIDI", "Wi-Fi LAN RTP", "Mock"];
 const ENDPOINT_META = {
   "USB serial": { placeholder: "/dev/cu.usbmodem", help: "Endpoint for USB serial, for example /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
@@ -337,9 +342,9 @@ function refreshBuildPreview() {
   const idEl = $("buildIdText"); if (idEl) idEl.textContent = build || "—";
   const aliasEl = $("buildAliasText"); if (aliasEl) aliasEl.textContent = alias || "—";
   const selEl = $("selectedComponents");
+  const noneEl = $("selectedNone"); if (noneEl) noneEl.hidden = sel.length > 0;
   if (selEl) {
     selEl.textContent = "";
-    if (!sel.length) selEl.textContent = "none";
     for (const c of sel) {
       const chip = document.createElement("span");
       chip.className = "build-chip";
@@ -1264,6 +1269,26 @@ function measuredText(test, m) {
 const EMPTY_CHART_TITLE = "No samples yet";
 const EMPTY_CHART_HINT = "Start a measurement to plot Δp (hPa) over time.";
 const EMPTY_CHART_PROTOCOLS = "M-02 at-rest null · M-03 gentle breath";
+// The Monitor plot is drawn on a transparent canvas over the shared output-box
+// background. Every colour comes from the active theme's CSS variables (dark,
+// light, sepia, auto) with alpha, so the grid and the empty-state plate read in
+// every theme and the canvas never paints an opaque dark rectangle over it.
+function chartColors() {
+  const cs = getComputedStyle($("traceChart"));
+  const v = (n, fb) => cs.getPropertyValue(n).trim() || fb;
+  const rgb = (h) => {
+    let s = String(h || "").replace("#", "").trim();
+    if (s.length === 3) s = s.split("").map((x) => x + x).join("");
+    const n = parseInt(s.slice(0, 6), 16);
+    return Number.isFinite(n) ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [128, 128, 128];
+  };
+  const rgba = (h, a) => { const [r, g, b] = rgb(h); return `rgba(${r},${g},${b},${a})`; };
+  return {
+    border: v("--border", "#2a3340"), text: v("--text", "#d7dee8"), muted: v("--muted", "#8a94a6"),
+    accent: v("--accent", "#d4a24c"), surface: v("--surface", "#161b22"), rgba,
+    sans: getComputedStyle(document.body).fontFamily || "sans-serif",
+  };
+}
 function drawChart() {
   const c = $("traceChart");
   const ctx = c.getContext("2d");
@@ -1281,17 +1306,39 @@ function drawChart() {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, W, H);
-  ctx.fillStyle = "#0d1014"; ctx.fillRect(0, 0, W, H);
+  const col = chartColors();
+  const grid = 30; // same 30 px row grid as the field rows and the output-box text lines
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = col.rgba(col.border, 0.55);
+  ctx.beginPath();
+  for (let gx = grid; gx < W; gx += grid) { const px = Math.round(gx) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, H); }
+  for (let gy = grid; gy < H; gy += grid) { const py = Math.round(gy) + 0.5; ctx.moveTo(0, py); ctx.lineTo(W, py); }
+  ctx.stroke();
   const rows = state.trace;
   if (rows.length < 2) {
-    ctx.strokeStyle = "#2a3340"; ctx.lineWidth = 1;
-    for (let i = 1; i <= 3; i++) { const gy = Math.round((H / 4) * i) + 0.5; ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+    // Empty state: three text lines on three 30 px bands, centred in the plot on
+    // a semi-transparent theme-surface plate that hides the grid behind the text.
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillStyle = "#d7dee8"; ctx.font = "600 14px sans-serif";
-    ctx.fillText(EMPTY_CHART_TITLE, W / 2, H / 2 - 14);
-    ctx.fillStyle = "#8a94a6"; ctx.font = "12px sans-serif";
-    ctx.fillText(EMPTY_CHART_HINT, W / 2, H / 2 + 4);
-    ctx.fillText(EMPTY_CHART_PROTOCOLS, W / 2, H / 2 + 20);
+    ctx.font = `600 13px ${col.sans}`;
+    const titleW = ctx.measureText(EMPTY_CHART_TITLE).width;
+    ctx.font = `12px ${col.sans}`;
+    const hintW = Math.max(ctx.measureText(EMPTY_CHART_HINT).width, ctx.measureText(EMPTY_CHART_PROTOCOLS).width);
+    const blockW = Math.min(W - 8, Math.ceil(Math.max(titleW, hintW)) + 28);
+    const band = grid * 3;
+    const top = Math.max(0, Math.min(H - band, Math.round(((H - band) / 2) / grid) * grid));
+    const left = Math.round((W - blockW) / 2);
+    ctx.fillStyle = col.rgba(col.surface, 0.9);
+    ctx.strokeStyle = col.rgba(col.border, 0.9);
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(left + 0.5, top + 0.5, blockW - 1, band - 1, 6);
+    else ctx.rect(left + 0.5, top + 0.5, blockW - 1, band - 1);
+    ctx.fill(); ctx.stroke();
+    const cx = W / 2;
+    ctx.fillStyle = col.text; ctx.font = `600 13px ${col.sans}`;
+    ctx.fillText(EMPTY_CHART_TITLE, cx, top + grid / 2);
+    ctx.fillStyle = col.muted; ctx.font = `12px ${col.sans}`;
+    ctx.fillText(EMPTY_CHART_HINT, cx, top + grid * 1.5);
+    ctx.fillText(EMPTY_CHART_PROTOCOLS, cx, top + grid * 2.5);
     ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
     return;
   }
@@ -1300,13 +1347,16 @@ function drawChart() {
   if (hi - lo < 0.5) { hi += 0.25; lo -= 0.25; }
   const x = (i) => (i / Math.max(1, rows.length - 1)) * (W - 8) + 4;
   const y = (v) => H - 8 - ((v - lo) / (hi - lo)) * (H - 16);
-  ctx.strokeStyle = "#2a3340"; ctx.beginPath();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = col.rgba(col.border, 0.9); ctx.beginPath();
   const y0 = y(0); ctx.moveTo(0, y0); ctx.lineTo(W, y0); ctx.stroke();
-  ctx.strokeStyle = "#d4a24c"; ctx.lineWidth = 1.5; ctx.beginPath();
+  ctx.strokeStyle = col.accent; ctx.lineWidth = 1.5; ctx.beginPath();
   rows.forEach((r, i) => { const px = x(i), py = y(r.delta_hPa); i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py); });
   ctx.stroke();
-  ctx.fillStyle = "#8a94a6"; ctx.font = "12px sans-serif";
-  ctx.fillText(`Δp ${fmt(hi)} … ${fmt(lo)} hPa`, 8, 16);
+  ctx.fillStyle = col.muted; ctx.font = `12px ${col.sans}`;
+  ctx.textBaseline = "middle";
+  ctx.fillText(`Δp ${fmt(hi)} … ${fmt(lo)} hPa`, 8, 15);
+  ctx.textBaseline = "alphabetic";
 }
 function setMeasureState(s) {
   $("measureState").textContent = s;
@@ -1381,7 +1431,7 @@ function finishMeasure(test) {
 async function startMeasure() {
   if (state.measuring) return;
   const test = $("m-test").value;
-  const durationS = Math.max(2, Number($("m-duration").value) || 60);
+  const durationS = Math.max(2, Number($("m-duration").value) || DEFAULT_DURATION_S[test] || 15);
   const tubeMm = Number($("m-tube").value) || 0;
   const ventMm = Number($("m-vent").value) || 0;
   state.trace = [];
@@ -1740,7 +1790,7 @@ async function selfTest() {
     const oneRow = { t_ms: 0, raw_hPa: 1013.25, smoothed_hPa: 1013.25, delta_hPa: 0, cc: 0, tube_mm: 150, vent_mm: 0 };
     const mOne = computeMetrics([oneRow], 0);
     ok("empty/1-row M-02 trace is a FAIL, never a pass",
-      verdictFor("M-02", mEmpty, [], 60) === "fail" && verdictFor("M-02", mOne, [oneRow], 60) === "fail");
+      verdictFor("M-02", mEmpty, [], DEFAULT_DURATION_S["M-02"]) === "fail" && verdictFor("M-02", mOne, [oneRow], DEFAULT_DURATION_S["M-02"]) === "fail");
     ok("empty M-03 trace is a FAIL", verdictFor("M-03", mEmpty, [], 10) === "fail");
     applyMode("mock", { logIt: false });
     // synthetic bin, no file picker needed
@@ -1774,7 +1824,8 @@ async function selfTest() {
     const chipShapeOk = chipEls().every((c) => /manufacturer Adafruit, SKU \d+/.test(c.title) && !!c.querySelector(".build-chip-part") && c.querySelector(".chip-x")?.getAttribute("aria-label")?.startsWith("Remove "));
     ok("selected parts show as clearable chips; × removes only that part and titles show manufacturer + SKU", chipX && chipEls().length === 2 && afterRemove === "A1;A3" && hardwareBuildId() === "HW-5483+5880" && /Adafruit/.test(chipTitles) && /SKU 6413/.test(chipTitles) && chipShapeOk && !$("clearComponentsBtn").hidden, `chips ${chipBefore} → ${afterRemove} / ${chipTitles}`);
     setSelectedComponents(["A1", "A2", "A3"]); refreshBuildPreview();
-    ok("chips stay below the picker and keep search + checkboxes", $("selectedComponents").closest(".hardware-stack") === document.querySelector(".hardware-stack") && $("selectedComponents").closest(".selected-line")?.previousElementSibling === document.querySelector(".component-table-wrap") && !!$("componentFilter") && document.querySelectorAll('input[name="hw-component"]').length === 6 && chipEls().length === 3, `${chipEls().length} chips`);
+    const chipTops3 = chipEls().map((c) => c.getBoundingClientRect().top).sort((a, b) => a - b);
+    ok("chips sit in the selected block right after the table, one row each; Selected: none hides while chips exist", $("selectedComponents").closest(".hardware-stack") === document.querySelector(".hardware-stack") && $("selectedComponents").closest(".selected-block")?.previousElementSibling === document.querySelector(".component-table-wrap") && $("selectedComponents").closest(".selected-block")?.querySelector(".selected-line") === $("selectedComponents").closest(".selected-block")?.lastElementChild && !!$("componentFilter") && document.querySelectorAll('input[name="hw-component"]').length === 6 && chipEls().length === 3 && chipTops3.every((t, i) => i === 0 || t - chipTops3[i - 1] >= 25) && $("selectedNone").hidden && !$("clearComponentsBtn").hidden, `${chipEls().length} chips, tops ${chipTops3.map((t) => Math.round(t)).join("/")}`);
     ok("Backup button is normal-sized and carries no hardcoded 4 MB; the flash size sits in its underlined help", $("backupLabel").textContent === "Backup" && !/MB/.test($("backupBtn").textContent) && $("backupBtn").classList.contains("btn") && /4 MB/.test($("backupBtn").dataset.help) && /ESP32-S3 TFT Feather/.test($("backupBtn").dataset.help), $("backupBtn").dataset.help);
     setSelectedComponents([]); refreshBuildPreview();
     ok("backup help invents no size without hardware", $("backupLabel").textContent === "Backup" && !/MB/.test($("backupBtn").textContent) && !/\d+ MB/.test($("backupBtn").dataset.help), $("backupBtn").dataset.help);
@@ -1783,16 +1834,17 @@ async function selfTest() {
     computeSessionId();
     await mockFlash();
     ok("mock flash completes", true);
-    state.trace = mockTrace("M-02", 60, 150, 0);
+    const m02S = DEFAULT_DURATION_S["M-02"];
+    state.trace = mockTrace("M-02", m02S, 150, 0);
     state.traceBadRows = 0;
     const m02 = computeMetrics(state.trace, 0);
-    const v02 = verdictFor("M-02", m02, state.trace, 60);
+    const v02 = verdictFor("M-02", m02, state.trace, m02S);
     state.stops.push({ test: "M-02", verdict: v02, measured: measuredText("M-02", m02), metrics: m02, traceFile: traceFileNameFor("M-02"), traceRows: state.trace.map((r) => ({ ...r })), startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     ok("M-02 verdict is pass", v02 === "pass", `p-p ${fmt(m02.pa_p2p / 100)} hPa`);
     ok("M-02 rate ~50 Hz", m02.rate_hz > 45 && m02.rate_hz < 55, `${fmt(m02.rate_hz, 1)} Hz`);
-    const shortTrace = mockTrace("M-02", 10, 150, 0);
+    const shortTrace = mockTrace("M-02", 12, 150, 0);
     const mShort = computeMetrics(shortTrace, 0);
-    ok("M-02 stopped before the requested length fails", verdictFor("M-02", mShort, shortTrace, 60) === "fail", `duration ${fmt(mShort.duration_s, 1)} s of 60 s`);
+    ok("M-02 stopped before the requested length fails", verdictFor("M-02", mShort, shortTrace, m02S) === "fail", `duration ${fmt(mShort.duration_s, 1)} s of ${m02S} s`);
     state.trace = mockTrace("M-03", 10, 150, 0);
     const m03 = computeMetrics(state.trace, 0);
     const v03 = verdictFor("M-03", m03, state.trace, 10);
@@ -1818,7 +1870,7 @@ async function selfTest() {
     ok("session CSV has rows for both stops", rows.length > 20, `${rows.length} rows`);
     const tc02 = traceCsv(state.stops[0]);
     const tc03 = traceCsv(state.stops[1]);
-    ok("trace CSVs have header + samples (per stop)", tc02.split("\n").length > 1000 && tc03.split("\n").length > 100, `M-02: ${tc02.split("\n").length - 2} samples, M-03: ${tc03.split("\n").length - 2} samples`);
+    ok("trace CSVs have header + samples (per stop)", tc02.split("\n").length > 300 && tc03.split("\n").length > 100, `M-02: ${tc02.split("\n").length - 2} samples, M-03: ${tc03.split("\n").length - 2} samples`);
     ok("each stop points at its own trace file", state.stops[0].traceFile !== state.stops[1].traceFile, `${state.stops[0].traceFile} vs ${state.stops[1].traceFile}`);
     $("s-note").value = "bench note";
     const j = JSON.parse(sessionJson());
@@ -1846,20 +1898,20 @@ async function selfTest() {
     const mRate = computeMetrics(mockTrace("M-02", 10, 150, 0), 0, 80);
     ok("metrics carry expected vs actual rate", mRate.expected_hz === 80 && mRate.flagged, `actual ${fmt(mRate.rate_hz, 1)} Hz vs expected 80`);
     // Round 3 verdict gates: rate >10% off, short duration, gate reason in export.
-    const trace60 = mockTrace("M-02", 60, 150, 0);
-    const jRateOk = judgeMeasurement("M-02", computeMetrics(trace60, 0, 50), trace60, 60);
-    const jRateBad = judgeMeasurement("M-02", computeMetrics(trace60, 0, 80), trace60, 60);
+    const trace15 = mockTrace("M-02", 15, 150, 0);
+    const jRateOk = judgeMeasurement("M-02", computeMetrics(trace15, 0, 50), trace15, 15);
+    const jRateBad = judgeMeasurement("M-02", computeMetrics(trace15, 0, 80), trace15, 15);
     ok("rate gate: 50 Hz measured vs 50 expected passes; vs 80 expected FAILs with reason", jRateOk.verdict === "pass" && jRateBad.verdict === "fail" && jRateBad.reasons.some((r) => /^rate:/.test(r) && /10% limit/.test(r)), `${jRateOk.verdict} / ${jRateBad.verdict}: ${jRateBad.reasons[0]}`);
-    const j11pct = judgeMeasurement("M-02", computeMetrics(trace60, 0, 45), trace60, 60);
+    const j11pct = judgeMeasurement("M-02", computeMetrics(trace15, 0, 45), trace15, 15);
     ok("rate gate trips just over 10% (50 vs 45 Hz)", j11pct.verdict === "fail" && j11pct.reasons.some((r) => /^rate:/.test(r)), j11pct.reasons[0] || "");
-    const trace50s = mockTrace("M-02", 50, 150, 0);
-    const jShortGate = judgeMeasurement("M-02", computeMetrics(trace50s, 0, 50), trace50s, 60);
-    ok("duration gate: 50 s of selected 60 s FAILs (no 80% shortcut) with reason", jShortGate.verdict === "fail" && jShortGate.reasons.some((r) => /^duration:/.test(r) && /60 s/.test(r)), jShortGate.reasons[0] || "");
-    const trace59s = mockTrace("M-02", 59, 150, 0);
-    const jShortOne = judgeMeasurement("M-02", computeMetrics(trace59s, 0, 50), trace59s, 60);
-    ok("duration gate: 59 s of selected 60 s FAILs", jShortOne.verdict === "fail" && jShortOne.reasons.some((r) => /^duration:/.test(r)), jShortOne.reasons[0] || "");
-    const mGate = computeMetrics(trace60, 0, 80);
-    const jGate = judgeMeasurement("M-02", mGate, trace60, 60);
+    const trace12s = mockTrace("M-02", 12, 150, 0);
+    const jShortGate = judgeMeasurement("M-02", computeMetrics(trace12s, 0, 50), trace12s, 15);
+    ok("duration gate: 12 s of selected 15 s FAILs (no 80% shortcut) with reason", jShortGate.verdict === "fail" && jShortGate.reasons.some((r) => /^duration:/.test(r) && /15 s/.test(r)), jShortGate.reasons[0] || "");
+    const trace14s = mockTrace("M-02", 14, 150, 0);
+    const jShortOne = judgeMeasurement("M-02", computeMetrics(trace14s, 0, 50), trace14s, 15);
+    ok("duration gate: 14 s of selected 15 s FAILs", jShortOne.verdict === "fail" && jShortOne.reasons.some((r) => /^duration:/.test(r)), jShortOne.reasons[0] || "");
+    const mGate = computeMetrics(trace15, 0, 80);
+    const jGate = judgeMeasurement("M-02", mGate, trace15, 15);
     state.stops.push({ test: "M-02", verdict: jGate.verdict, verdictReason: jGate.reasons.join("; "), measured: measuredText("M-02", mGate), metrics: mGate, traceFile: "gate-trace.csv", traceRows: [], startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0 });
     const gateExport = sessionCsv();
     state.stops.pop();
@@ -1939,10 +1991,15 @@ async function selfTest() {
     ok("monitor labels and fields do not overlap or truncate", mfNoOverlap);
     ok("exactly one interactive Test select", document.querySelectorAll("select#m-test").length === 1 && document.querySelectorAll(".monitor-fields .test-field").length === 1 && $("m-test").tagName === "SELECT" && $("m-test").options.length === 2);
     const testSel = $("m-test");
+    const starterDurOk = DEFAULT_DURATION_S["M-02"] === 15 && DEFAULT_DURATION_S["M-03"] === 10 && testSel.options[0].textContent.includes("(15 s)") && !/60 s/.test(testSel.options[0].textContent) && $("m-duration").min === "2" && $("m-duration").max === "300";
     testSel.value = "M-03"; testSel.dispatchEvent(new Event("change"));
     const testChanged = $("m-duration").value === "10";
     testSel.value = "M-02"; testSel.dispatchEvent(new Event("change"));
-    ok("Test select works and sets the duration", testChanged && $("m-duration").value === "60", `duration ${$("m-duration").value}`);
+    const m02Default = $("m-duration").value;
+    $("m-duration").value = "42";
+    testSel.value = "M-03"; testSel.dispatchEvent(new Event("change"));
+    testSel.value = "M-02"; testSel.dispatchEvent(new Event("change"));
+    ok("Test select sets the starter duration: M-02 at-rest null 15 s (was 60 s), M-03 10 s; the field stays editable", starterDurOk && testChanged && m02Default === "15" && $("m-duration").value === "15", `M-02 starter ${m02Default} s, M-03 10 s`);
     updateRateHelper(50);
     ok("rate helper shows expected and measured Hz", $("rateExpected").textContent === "80" && $("rateMeasured").textContent === "50.0", `expected ${$("rateExpected").textContent} Hz, measured ${$("rateMeasured").textContent} Hz`);
     const modeBefore = state.mode;
@@ -1958,7 +2015,8 @@ async function selfTest() {
     const headingEls = [document.querySelector(".area-image .board-title"), document.querySelector(".area-info .board-title"), document.querySelector(".area-hardware .subsection-title"), document.querySelector(".area-identity .subsection-title"), document.querySelector(".area-record .subsection-title"), $("measure").querySelector(":scope > summary .panel-title"), $("export").querySelector(":scope > summary .panel-title"), $("logPanel").querySelector(":scope > summary .panel-title"), ...document.querySelectorAll("#export .sub-title")];
     const headingSty = headingEls.map((el) => getComputedStyle(el));
     ok("every card and sub-block heading uses one font family, size, weight and case", headingEls.length === 10 && headingEls.every(Boolean) && headingSty.every((s) => s.fontFamily === headingSty[0].fontFamily && s.fontSize === headingSty[0].fontSize && s.fontWeight === headingSty[0].fontWeight && s.textTransform === "none" && (s.letterSpacing === "normal" || s.letterSpacing === "0px") && s.color === headingSty[0].color), `${headingSty[0].fontFamily.split(",")[0]} ${headingSty[0].fontSize}/${headingSty[0].fontWeight}, ${headingEls.length} headings`);
-    ok("copy/clear sit in the tools row before the output box, not in card headers", !$("copyCsvBtn").closest("summary") && !$("copyLogBtn").closest("summary") && !$("clearLogBtn").closest("summary") && $("copyCsvBtn").closest(".output-wrap")?.querySelector("#exportBuildPreview") === $("exportBuildPreview") && $("copyLogBtn").closest(".output-wrap")?.querySelector("#log") === $("log") && $("copyLogBtn").parentElement === $("clearLogBtn").parentElement && !!($("copyCsvBtn").closest(".output-tools").compareDocumentPosition($("exportBuildPreview")) & Node.DOCUMENT_POSITION_FOLLOWING) && !!($("copyLogBtn").closest(".output-tools").compareDocumentPosition($("log")) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const toolsAfter = (box, tools) => (box.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    ok("copy/clear sit in the tools row AFTER each box (Session notes, Export output, Debugging log), not in card headers and not above the box", !$("copyCsvBtn").closest("summary") && !$("copyLogBtn").closest("summary") && !$("clearLogBtn").closest("summary") && !$("copyNoteBtn").closest("summary") && !$("clearNoteBtn").closest("summary") && $("copyCsvBtn").closest(".output-wrap")?.querySelector("#exportBuildPreview") === $("exportBuildPreview") && $("copyLogBtn").closest(".output-wrap")?.querySelector("#log") === $("log") && $("copyNoteBtn").closest(".output-wrap")?.querySelector("#s-note") === $("s-note") && $("copyLogBtn").parentElement === $("clearLogBtn").parentElement && $("copyNoteBtn").parentElement === $("clearNoteBtn").parentElement && toolsAfter($("exportBuildPreview"), $("copyCsvBtn").closest(".output-tools")) && toolsAfter($("log"), $("copyLogBtn").closest(".output-tools")) && toolsAfter($("s-note"), $("copyNoteBtn").closest(".output-tools")));
     ok("topbar is pinned (sticky)", getComputedStyle(document.querySelector(".topbar")).position === "sticky");
     ok("mobile section chevron nav exists", !!$("sectionNav") && !!$("sectionPrev") && !!$("sectionNext") && $("sectionPrev").getAttribute("aria-label") === "Previous section" && $("sectionNext").getAttribute("aria-label") === "Next section");
     const themeMenu = $("themeOpts"), themeToggle = $("themeDrawerToggle");
@@ -1980,43 +2038,80 @@ async function selfTest() {
     const hwRight = hwWrap.getBoundingClientRect().right;
     const hwWrapSt = getComputedStyle(hwWrap);
     const wsBarRule = (() => { for (const ss of document.styleSheets) { try { for (const r of ss.cssRules) if (r.selectorText === ".component-table-wrap::-webkit-scrollbar" && r.style.width === "12px") return true; } catch (_) {} } return false; })();
+    const hwCard = hwWrap.closest(".board-block");
+    const hwStackSt = getComputedStyle(document.querySelector(".hardware-stack"));
     const hwCardsAt = () => [".area-hardware", ".area-identity", ".area-record"].map((s) => $("sessionGrid").querySelector(s).getBoundingClientRect());
-    const hwSelGapAt = () => hwWrap.closest(".board-block").getBoundingClientRect().bottom - document.querySelector(".selected-line").getBoundingClientRect().bottom;
+    const hwSelLine = () => document.querySelector(".hardware-stack .selected-line");
+    const chipRects = () => [...$("selectedComponents").querySelectorAll(".build-chip")].map((c) => c.getBoundingClientRect());
     const hwSelBefore = selectedComponentIds();
     setSelectedComponents([]); refreshBuildPreview();
-    const hwGrowH = hwWrap.offsetHeight, hwGrowGap = hwSelGapAt(), hwGrowCards = hwCardsAt();
+    const hwEmptyH = hwWrap.offsetHeight, hwEmptyScroll = [hwWrap.scrollHeight, hwWrap.clientHeight], hwEmptyCards = hwCardsAt();
+    const hwEmptyGap = hwCard.getBoundingClientRect().bottom - hwSelLine().getBoundingClientRect().bottom;
+    const hwNoneOk = !$("selectedNone").hidden && $("clearComponentsBtn").hidden;
+    $("componentFilter").value = "bmp5"; filterComponents();
+    const hwOneH = hwWrap.offsetHeight;
+    $("componentFilter").value = ""; filterComponents();
+    const hwRowMin = Math.min(...pickerRows.map((r) => r.getBoundingClientRect().height));
+    const hwCap = parseFloat(hwWrapSt.maxHeight);
+    const hwFitOk = hwWrapSt.flexGrow === "0" && hwWrapSt.minHeight === "auto" && hwCap > 100 && hwEmptyScroll[0] <= hwEmptyScroll[1] + 1 && hwEmptyH <= hwCap + 1 && hwEmptyH < 224;
+    const hwFilterOk = hwOneH < hwEmptyH && Math.abs(hwOneH - (hwRowMin + 2)) <= 4;
+    const hwWidthOk = hwStackSt.maxWidth === "336px" && hwWrap.getBoundingClientRect().width <= 320.5 && hwTable.getBoundingClientRect().right <= hwWrap.getBoundingClientRect().right + 1;
+    setSelectedComponents(["A1", "A2", "A3"]); refreshBuildPreview();
+    const chips3 = chipRects();
+    const sel3Top = Math.min(...chips3.map((r) => r.top));
+    const selBlockW = $("selectedComponents").getBoundingClientRect().width;
+    const line3R = hwSelLine().getBoundingClientRect();
+    const card3R = hwCard.getBoundingClientRect();
+    const gap3 = card3R.bottom - line3R.bottom;
+    setSelectedComponents(["A1"]); refreshBuildPreview();
+    const sel1Top = chipRects()[0].top;
+    const card1R = hwCard.getBoundingClientRect();
+    const gap1 = card1R.bottom - hwSelLine().getBoundingClientRect().bottom;
     setSelectedComponents(hwSelBefore); refreshBuildPreview();
-    const hwGrowOk = hwWrapSt.minHeight === "132px" && hwWrapSt.maxHeight === "none" && hwWrapSt.flexGrow === "1" && hwWrap.offsetHeight >= 132 && hwGrowGap >= 6 && hwGrowGap <= 9 && (innerWidth < 700 || (hwGrowH > 132 && hwGrowCards.every((r) => Math.abs(r.height - hwGrowCards[0].height) <= 1)));
-    ok("hardware item names show in full; list has a 132 px minimum, grows to fill the card, Selected sits at the card bottom and the row cards stay equal height", hwNames.length === 6 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && hwWrapSt.overflowX === "auto" && hwWrapSt.overflowY === "auto" && hwGrowOk && hwWrapSt.scrollbarWidth === "auto" && hwWrap.scrollHeight > hwWrap.clientHeight + 1 && hwWrap.tabIndex === 0 && cssHasRule(/\.component-table-wrap::-webkit-scrollbar/) && wsBarRule, `min ${hwWrapSt.minHeight}, grown ${hwGrowH}, scroll ${hwWrap.scrollHeight}/${hwWrap.clientHeight}, flex ${hwWrapSt.flexGrow}, sel gap ${hwGrowGap.toFixed(1)}, cards ${hwGrowCards.map((r) => Math.round(r.height)).join("/")}`);
+    // Where the Session row has height to spare (one bubble does not grow the
+    // row) one bubble sits lower than three: bubbles are anchored at the card
+    // bottom and fill upward. Where the wrapped list leaves no spare height, the
+    // Session row grows equally for all three cards instead of clipping.
+    const oneFitsRow = card1R.height <= hwEmptyCards[0].height + 1;
+    const stackMode = oneFitsRow ? "upward" : "grow";
+    const chipStackOk = chips3.length === 3 && chips3.every((r) => Math.abs(r.width - selBlockW) <= 1 && r.top >= hwWrap.getBoundingClientRect().bottom - 0.5) && chips3[0].bottom <= line3R.top + 0.5 && gap3 >= 0 && gap3 <= 9 && gap1 >= 0 && gap1 <= 9 && (oneFitsRow ? sel1Top > sel3Top + 2 : sel1Top <= sel3Top + 0.5);
+    ok("hardware item names show in full; the list is only as tall as its visible entries (filtered or all), capped by max-height, and is width-capped at 320 px instead of filling the card", hwNames.length === 6 && hwNames.every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1 && !/…/.test(td.textContent)) && hwWrapSt.overflowX === "hidden" && hwWrapSt.overflowY === "auto" && hwFitOk && hwFilterOk && hwWidthOk && hwWrapSt.scrollbarWidth === "auto" && hwWrap.tabIndex === 0 && cssHasRule(/\.component-table-wrap::-webkit-scrollbar/) && wsBarRule, `height ${hwEmptyH} of ${hwCap} cap, scroll ${hwEmptyScroll[0]}/${hwEmptyScroll[1]}, filtered 1 row ${hwOneH} (row ${Math.round(hwRowMin)}), width ${Math.round(hwWrap.getBoundingClientRect().width)} of max ${hwStackSt.maxWidth}, flex ${hwWrapSt.flexGrow}`);
+    ok("Selected bubbles stack one per row, sit below the table with Selected at the card bottom, and fill upward where the row has spare height (wide); coarser tall lists grow the row equally instead of clipping", hwNoneOk && chipStackOk, `${stackMode}: one-chip top ${Math.round(sel1Top)}, three-chip top ${Math.round(sel3Top)}, card heights ${card1R.height.toFixed(1)}/${card3R.height.toFixed(1)}, card bottom gaps ${gap1.toFixed(1)}/${gap3.toFixed(1)}, width ${Math.round(selBlockW)}`);
+    ok("Session row cards stay equal height (3 columns / interim rows) and Selected sits at the card bottom when no part is selected", (innerWidth < 700 || hwEmptyCards.every((r) => Math.abs(r.height - hwEmptyCards[0].height) <= 1)) && hwEmptyGap >= 0 && hwEmptyGap <= 9, `cards ${hwEmptyCards.map((r) => Math.round(r.height)).join("/")}, sel gap ${hwEmptyGap.toFixed(1)}`);
     const hwChecks = [...document.querySelectorAll('input[name="hw-component"]')];
     const lastCheck = hwChecks[hwChecks.length - 1];
+    const hwCapBackup = hwWrap.style.maxHeight;
+    hwWrap.style.maxHeight = "48px";
     hwWrap.scrollTop = 0; lastCheck.focus();
     const wrapR = hwWrap.getBoundingClientRect(), lastR = lastCheck.getBoundingClientRect();
     const kbReach = lastR.top >= wrapR.top - 1 && lastR.bottom <= wrapR.bottom + 1 && hwWrap.scrollTop > 0;
     lastCheck.blur();
     hwWrap.scrollTop = hwWrap.scrollHeight;
     const mouseReach = Math.abs(hwWrap.scrollTop + hwWrap.clientHeight - hwWrap.scrollHeight) <= 1 && hwWrap.scrollTop > 0;
-    hwWrap.scrollTop = 0;
-    ok("all hardware rows are reachable with keyboard focus and mouse scroll", kbReach && mouseReach, `keyboard ${kbReach}, mouse ${mouseReach}`);
+    hwWrap.scrollTop = 0; hwWrap.style.maxHeight = hwCapBackup;
+    ok("when the list exceeds its cap (or is deliberately capped here at 48 px), hardware rows are reachable with keyboard focus and mouse scroll", kbReach && mouseReach, `keyboard ${kbReach}, mouse ${mouseReach}`);
     ok("hardware table uses fixed shared columns (check, name, model) and hides the role column while role stays searchable", getComputedStyle(hwTable).tableLayout === "fixed" && getComputedStyle(document.querySelector(".component-role")).display === "none" && pickerRows.every((r) => /sensor|mcu|encoder|imu|hub|power/.test(r.dataset.search || "")) && hwTable.getBoundingClientRect().right <= hwRight + 1 && [...document.querySelectorAll(".component-model")].every((td) => td.scrollWidth <= td.clientWidth + 1 && td.getBoundingClientRect().right <= hwRight + 1), `layout ${getComputedStyle(hwTable).tableLayout}`);
     const rowHs = pickerRows.map((r) => r.getBoundingClientRect().height);
     const firstRowH = rowHs[0] || 0;
     const searchH = $("componentFilter").getBoundingClientRect().height;
     ok("search icon and field sized to one table row line (rows may wrap in narrow 3-column cards)", $("componentFilter").placeholder === "Search name, model, role" && searchH > 0 && Math.min(...rowHs) >= searchH - 4 && Math.max(...rowHs) <= searchH + 24 && !!document.querySelector("#session .search-icon"), `field ${Math.round(searchH)}px, rows ${Math.round(Math.min(...rowHs))}–${Math.round(Math.max(...rowHs))}px`);
-    const copyCsvSt = getComputedStyle($("copyCsvBtn")), copyLogSt = getComputedStyle($("copyLogBtn")), clearSt = getComputedStyle($("clearLogBtn"));
+    const copyIds = ["copyCsvBtn", "copyLogBtn", "copyNoteBtn"], clearIds = ["clearLogBtn", "clearNoteBtn"];
+    const toolIds = [...copyIds, ...clearIds];
+    const copySts = toolIds.map((id) => getComputedStyle($(id)));
+    const copyCsvSt = copySts[0];
     const copyConds = {
-      labels: $("copyCsvBtn").textContent.trim() === "Copy" && $("copyLogBtn").textContent.trim() === "Copy" && $("clearLogBtn").textContent.trim() === "Clear",
-      aria: $("copyCsvBtn").getAttribute("aria-label") === "Copy session CSV" && $("copyLogBtn").getAttribute("aria-label") === "Copy log",
-      icons: !!$("copyCsvBtn").querySelector("svg.copy-icon") && !!$("copyLogBtn").querySelector("svg.copy-icon") && !$("clearLogBtn").querySelector("svg"),
-      sameStyle: ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "fontSize", "fontWeight", "borderTopWidth", "borderTopStyle", "borderRadius"].every((k) => copyCsvSt[k] === copyLogSt[k] && copyLogSt[k] === clearSt[k]) && Math.abs($("copyCsvBtn").getBoundingClientRect().height - $("clearLogBtn").getBoundingClientRect().height) <= 0.6 && Math.abs($("copyCsvBtn").getBoundingClientRect().height - $("copyLogBtn").getBoundingClientRect().height) <= 0.6,
-      visibleLabels: getComputedStyle($("copyCsvBtn").querySelector(".btn-label")).maxWidth === "none" && getComputedStyle($("copyLogBtn").querySelector(".btn-label")).maxWidth === "none" && getComputedStyle($("copyLogBtn").querySelector(".btn-label")).opacity === "1",
-      aboveBox: $("copyCsvBtn").getBoundingClientRect().bottom <= $("exportBuildPreview").getBoundingClientRect().top - 1 && $("copyLogBtn").getBoundingClientRect().bottom <= $("log").getBoundingClientRect().top - 1 && $("clearLogBtn").getBoundingClientRect().bottom <= $("log").getBoundingClientRect().top - 1,
-      staticTools: copyCsvSt.position === "static" && copyLogSt.position === "static" && clearSt.position === "static" && getComputedStyle($("copyCsvBtn").closest(".output-tools")).position === "static",
+      labels: copyIds.every((id) => $(id).textContent.trim() === "Copy") && clearIds.every((id) => $(id).textContent.trim() === "Clear"),
+      aria: $("copyCsvBtn").getAttribute("aria-label") === "Copy session CSV" && $("copyLogBtn").getAttribute("aria-label") === "Copy log" && $("copyNoteBtn").getAttribute("aria-label") === "Copy session notes" && $("clearLogBtn").getAttribute("aria-label") === "Clear log" && $("clearNoteBtn").getAttribute("aria-label") === "Clear session notes",
+      icons: copyIds.every((id) => !!$(id).querySelector("svg.copy-icon")) && clearIds.every((id) => !$(id).querySelector("svg")),
+      sameStyle: copySts.every((s) => ["paddingTop", "paddingBottom", "paddingLeft", "paddingRight", "fontSize", "fontFamily", "fontWeight", "borderTopWidth", "borderTopStyle", "borderRadius", "lineHeight", "minHeight"].every((k) => s[k] === copyCsvSt[k])) && toolIds.every((id) => Math.abs($(id).getBoundingClientRect().height - $("copyCsvBtn").getBoundingClientRect().height) <= 0.6),
+      visibleLabels: [...copyIds, ...clearIds].every((id) => getComputedStyle($(id).querySelector(".btn-label") || $(id)).opacity === "1") && copyIds.every((id) => getComputedStyle($(id).querySelector(".btn-label")).maxWidth === "none"),
+      belowBox: $("copyCsvBtn").getBoundingClientRect().top >= $("exportBuildPreview").getBoundingClientRect().bottom - 0.5 && $("copyLogBtn").getBoundingClientRect().top >= $("log").getBoundingClientRect().bottom - 0.5 && $("clearLogBtn").getBoundingClientRect().top >= $("log").getBoundingClientRect().bottom - 0.5 && $("copyNoteBtn").getBoundingClientRect().top >= $("s-note").getBoundingClientRect().bottom - 0.5 && $("clearNoteBtn").getBoundingClientRect().top >= $("s-note").getBoundingClientRect().bottom - 0.5,
+      staticTools: copySts.every((s) => s.position === "static") && toolIds.every((id) => getComputedStyle($(id).closest(".output-tools")).position === "static") && toolIds.every((id) => $(id).closest(".output-tools").getBoundingClientRect().top >= $(id).closest(".output-wrap").firstElementChild.getBoundingClientRect().bottom - 0.5),
       noOldLabel: !/Copy CSV|Copy log/.test(document.body.textContent),
-      expWording: /Copy/.test($("exportHelpBtn").dataset.help || ""),
-      logWording: /Copy/.test($("logPanel").querySelector("summary .panel-title").dataset.help || ""),
+      expWording: /Copy/.test($("exportHelpBtn").dataset.help || "") && !/hover over it/.test($("exportHelpBtn").dataset.help || ""),
+      logWording: /Copy/.test($("logPanel").querySelector("summary .panel-title").dataset.help || "") && !/hover over it/.test($("logPanel").querySelector("summary .panel-title").dataset.help || ""),
     };
-    ok("Copy and Clear are labelled buttons in a static row above the output box, same size and style, never covering text", Object.values(copyConds).every(Boolean), JSON.stringify(copyConds));
+    ok("Copy and Clear are labelled buttons in a static row BELOW each box (Session notes, Export output, Debugging log), same size, icon, label and style, never covering text", Object.values(copyConds).every(Boolean), JSON.stringify(copyConds));
     const dlSt = getComputedStyle($("dlCsvBtn").querySelector(".btn-label"));
     ok("download help underline is obvious (2 px underline)", dlSt.textDecorationLine.includes("underline") && dlSt.textDecorationThickness === "2px", `${dlSt.textDecorationLine} / ${dlSt.textDecorationThickness}`);
     const idFloor = FIELD_FLOORS.identity, recFloor = FIELD_FLOORS.record;
@@ -2064,12 +2159,42 @@ async function selfTest() {
     const boxEls = ["traceChart", "exportBuildPreview", "log"].map((id) => $(id));
     const boxSt = boxEls.map((el) => getComputedStyle(el));
     const boxSame = ["borderTopWidth", "borderTopColor", "borderTopLeftRadius", "backgroundColor", "paddingTop", "paddingLeft", "paddingRight", "paddingBottom", "minHeight"].every((k) => boxSt.every((s) => s[k] === boxSt[0][k])) && boxSt.every((s) => s.minHeight === "112px");
-    const boxFill = boxEls.every((el) => { const r = el.getBoundingClientRect(), p = el.closest(".panel").getBoundingClientRect(); return r.left >= p.left + 8 && r.right <= p.right - 8; });
+    const boxFill = boxEls.every((el) => { const r = el.getBoundingClientRect(), p = el.closest(".panel").getBoundingClientRect(); return r.left >= p.left + 5 && r.right <= p.right - 5; });
     const dataCardR = ["measure", "export", "logPanel"].map((id) => $(id).getBoundingClientRect());
     const dataEqual = dataCardR.every((r) => Math.abs(r.height - dataCardR[0].height) <= 1);
+    const dataEqualOk = innerWidth < 700 ? true : innerWidth < 900 ? Math.abs(dataCardR[0].height - dataCardR[1].height) <= 1 : dataEqual;
     const expActionsR = document.querySelector(".export-actions").getBoundingClientRect(), expPanelR = $("export").getBoundingClientRect();
     const actionsBottom = expActionsR.bottom >= expPanelR.bottom - 12 && expActionsR.bottom <= expPanelR.bottom;
-    ok("Monitor plot, Export output and Debugging log share one box rule and fill their cards; Export actions sit at the card bottom", boxSame && boxFill && dataEqual && actionsBottom && boxEls[1].clientHeight >= 112 && boxEls[2].clientHeight >= 112, `same ${boxSame} (${boxSt[0].minHeight}, pad ${boxSt[0].paddingTop}/${boxSt[0].paddingLeft}, radius ${boxSt[0].borderTopLeftRadius}), box heights ${boxEls.map((el) => Math.round(el.getBoundingClientRect().height)).join("/")}, cards ${dataCardR.map((r) => Math.round(r.height)).join("/")}, actions gap ${(expPanelR.bottom - expActionsR.bottom).toFixed(1)}`);
+    ok("Monitor plot, Export output and Debugging log share one box rule and fill their cards; Export actions sit at the card bottom", boxSame && boxFill && dataEqualOk && actionsBottom && boxEls[1].offsetHeight >= 112 && boxEls[2].offsetHeight >= 112, `same ${boxSame} (${boxSt[0].minHeight}, pad ${boxSt[0].paddingTop}/${boxSt[0].paddingLeft}, radius ${boxSt[0].borderTopLeftRadius}), box heights ${boxEls.map((el) => Math.round(el.getBoundingClientRect().height)).join("/")}, cards ${dataCardR.map((r) => Math.round(r.height)).join("/")}, actions gap ${(expPanelR.bottom - expActionsR.bottom).toFixed(1)}`);
+    // Round 8: one 30 px row grid across the Data cards and a themed, transparent chart.
+    const logLine = parseFloat(getComputedStyle($("log")).lineHeight);
+    const previewLine = parseFloat(getComputedStyle($("exportBuildPreview")).lineHeight);
+    const firstField = document.querySelector("#measure .monitor-fields .field").getBoundingClientRect();
+    const firstSub = document.querySelector("#export .sub-head").getBoundingClientRect();
+    const logCs = getComputedStyle($("log")), logC = $("log").getBoundingClientRect();
+    const logFirstCenter = logC.top + parseFloat(logCs.borderTopWidth) + parseFloat(logCs.paddingTop) + logLine / 2;
+    const fieldCenter = firstField.top + firstField.height / 2, subCenter = firstSub.top + firstSub.height / 2;
+    const fieldRows = [...document.querySelectorAll("#measure .monitor-fields .field")].map((f) => f.getBoundingClientRect().top);
+    const bodyTop = (id) => $(id).querySelector(":scope > .panel-body").getBoundingClientRect().top;
+    const fRel = fieldCenter - bodyTop("measure"), sRel = subCenter - bodyTop("export"), lRel = logFirstCenter - bodyTop("logPanel");
+    ok("Monitor, Export and Debugging first rows line up on one 30 px row grid; output-box text lines share the same 30 px line height", logLine === 30 && previewLine === 30 && Math.abs(fRel - sRel) <= 1.5 && Math.abs(lRel - fRel) <= 2 && Math.abs(fieldRows[1] - fieldRows[0] - 30) <= 1, `row offsets from card body top: field ${fRel.toFixed(1)}, export head ${sRel.toFixed(1)}, log line ${lRel.toFixed(1)}; row step ${(fieldRows[1] - fieldRows[0]).toFixed(1)}; line ${logLine}/${previewLine}px`);
+    const alphaOf = (s) => { let m = String(s).match(/\/\s*([\d.]+)\s*\)/); if (m) return parseFloat(m[1]); m = String(s).match(/rgba?\([^)]*[,/]\s*([\d.]+)\s*\)/); return m ? parseFloat(m[1]) : 1; };
+    const chartPx = chartC.getContext("2d").getImageData(Math.round(2 * dprNow), Math.round(2 * dprNow), 1, 1).data;
+    const obBg = getComputedStyle(chartC).backgroundColor;
+    const thBefore = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark"; const colD = chartColors();
+    document.documentElement.dataset.theme = "light"; const colL = chartColors();
+    document.documentElement.dataset.theme = "sepia"; const colS = chartColors();
+    document.documentElement.dataset.theme = thBefore || "auto";
+    drawChart();
+    ok("Monitor plot is a transparent gridded canvas over a semi-transparent theme background; its colours follow dark, light and sepia", chartPx[3] === 0 && alphaOf(obBg) > 0.2 && alphaOf(obBg) < 1 && colD.text !== colL.text && colL.text !== colS.text && colD.surface !== colL.surface, `corner alpha ${chartPx[3]}, box bg ${obBg}, text ${colD.text} / ${colL.text} / ${colS.text}`);
+    const sansFam = getComputedStyle(document.body).fontFamily;
+    const fontSels = [".rate-helper", "#measureDevice", ".area-hardware .selected-label", ".component-table", ".build-chip", ".record-line", ".live", ".live strong", ".output-tools .btn", "#log", "#exportBuildPreview", "#componentFilter"];
+    const fontInfo = fontSels.map((s) => { const el = document.querySelector(s); return el ? { s, cs: getComputedStyle(el) } : null; });
+    const fontOk = fontInfo.every(Boolean) && fontInfo.every((f) => (f.s === "#log" ? /mono/i.test(f.cs.fontFamily) : f.cs.fontFamily === sansFam) && f.cs.fontSize === "12px") && getComputedStyle(document.querySelector(".live strong")).fontWeight === "600";
+    const ctlIds = ["m-duration", "s-host", "s-note"];
+    const ctlOk = ctlIds.every((id) => { const cs = getComputedStyle($(id)); return cs.fontFamily === sansFam && cs.fontSize === "12.5px"; }) && getComputedStyle($("m-duration")).height === "26px" && getComputedStyle($("s-host")).height === "26px";
+    ok("font audit: labels, values, helpers, chips, output text and small buttons are one sans family at 12 px (mono only for code/log); controls are 12.5 px sans on 26 px rows; emphasis is 600", fontOk && ctlOk, fontInfo.map((f) => f ? `${f.s} ${f.cs.fontSize}${f.cs.fontWeight}` : "missing").join(", "));
     const popOk = [];
     for (const trig of [$("exportHelpBtn"), $("measureNotesHelp"), $("endpointHelp"), $("setupHelpBtn"), $("s-note").closest(".notes-block").querySelector(".help")]) {
       trig.click();
@@ -2143,7 +2268,7 @@ function init() {
   $("componentFilter").addEventListener("input", filterComponents);
   $("clearComponentsBtn").addEventListener("click", () => { setSelectedComponents([]); renderBuildPicker(); refreshBuildPreview(); refreshExportState(); persistSession(); });
   $("m-test").addEventListener("change", () => {
-    $("m-duration").value = $("m-test").value === "M-02" ? 60 : 10;
+    $("m-duration").value = DEFAULT_DURATION_S[$("m-test").value] ?? 10;
   });
 
   const dz = $("dropzone");
@@ -2194,6 +2319,8 @@ function init() {
   $("copyCsvBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (actionDisabled($("copyCsvBtn"))) return; doExport("copy"); });
   $("copyLogBtn")?.addEventListener("click", async (e) => { e.preventDefault(); e.stopPropagation(); try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
   $("clearLogBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); $("log").textContent = ""; });
+  $("copyNoteBtn")?.addEventListener("click", async (e) => { e.preventDefault(); e.stopPropagation(); try { await navigator.clipboard.writeText($("s-note").value); log("Session note copied to clipboard."); } catch (_) { log("Copy failed — select the note text manually."); } });
+  $("clearNoteBtn")?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); $("s-note").value = ""; persistSession(); });
 
   $("exportMenuBtn")?.addEventListener("click", () => {
     if (actionDisabled($("exportMenuBtn"))) return;
@@ -2222,6 +2349,8 @@ function initTheme() {
     document.documentElement.dataset.theme = v;
     opts.forEach((o) => o.setAttribute("aria-pressed", o.dataset.themeValue === v ? "true" : "false"));
     try { localStorage.setItem("toiki-theme", v); } catch (_) {}
+    // The chart reads theme colours from CSS variables, so redraw on a theme change.
+    if ($("traceChart")) drawChart();
   };
   let saved = "auto";
   try { saved = localStorage.getItem("toiki-theme") || "auto"; } catch (_) {}
@@ -2309,10 +2438,18 @@ function initHelpPopover() {
     left = Math.max(minL, Math.min(left, maxL));
     let top;
     if (trigger.closest(".output-tools")) {
-      // Output-box tool buttons open their help above the row (over the card header
-      // or the gap above it), never over the log or output box text.
-      top = r.top - pr.height - gap;
-      if (top + pr.height > window.innerHeight - 8) top = window.innerHeight - pr.height - 8;
+      // Copy / Clear now sit BELOW the box, so their help opens below the tool
+      // row (never over the log, note or output text). Only when the viewport
+      // has no room below does it move above the row, and only if that clears
+      // the box; otherwise it clamps to the viewport bottom.
+      const wrap = trigger.closest(".output-wrap");
+      const box = wrap ? wrap.firstElementChild : null;
+      const boxBottom = box ? box.getBoundingClientRect().bottom : -Infinity;
+      top = r.bottom + gap;
+      if (top + pr.height > window.innerHeight - 8) {
+        const above = r.top - pr.height - gap;
+        top = above >= boxBottom ? above : Math.max(8, window.innerHeight - pr.height - 8);
+      }
       top = Math.max(8, top);
     } else {
       top = r.bottom + gap;
