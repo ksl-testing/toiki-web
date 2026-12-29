@@ -1268,7 +1268,7 @@ function measuredText(test, m) {
 }
 const EMPTY_CHART_TITLE = "No samples yet";
 const EMPTY_CHART_HINT = "Start a measurement to plot Δp (hPa) over time.";
-const EMPTY_CHART_PROTOCOLS = "M-02 at-rest null · M-03 gentle breath";
+const EMPTY_CHART_PROTOCOLS = "M-02 at-rest null · M-03 breath";
 // The Monitor plot is drawn on a transparent canvas over the shared output-box
 // background. Every colour comes from the active theme's CSS variables (dark,
 // light, sepia, auto) with alpha, so the grid and the empty-state plate read in
@@ -1322,10 +1322,29 @@ function drawChart() {
     ctx.font = `600 13px ${col.sans}`;
     const titleW = ctx.measureText(EMPTY_CHART_TITLE).width;
     ctx.font = `12px ${col.sans}`;
-    const hintW = Math.max(ctx.measureText(EMPTY_CHART_HINT).width, ctx.measureText(EMPTY_CHART_PROTOCOLS).width);
-    const blockW = Math.min(W - 8, Math.ceil(Math.max(titleW, hintW)) + 28);
-    const band = grid * 3;
-    const top = Math.max(0, Math.min(H - band, Math.round(((H - band) / 2) / grid) * grid));
+    const maxTextW = Math.max(80, W - 36);
+    const wrapText = (text) => {
+      const out = []; let cur = "";
+      for (const word of String(text).split(/\s+/)) {
+        const next = cur ? cur + " " + word : word;
+        if (!cur || ctx.measureText(next).width <= maxTextW) cur = next;
+        else { out.push(cur); cur = word; }
+      }
+      if (cur) out.push(cur);
+      return out;
+    };
+    // Wrap the hint and protocol lines to the plot width so no text is clipped at 900 px or 390 px.
+    const textLines = [...wrapText(EMPTY_CHART_HINT), ...wrapText(EMPTY_CHART_PROTOCOLS)];
+    const textW = Math.max(titleW, ...textLines.map((l) => ctx.measureText(l).width));
+    const blockW = Math.min(Math.max(80, W - 8), Math.ceil(textW) + 28);
+    const rowCount = 1 + textLines.length;
+    // Use the 30 px grid when the lines fit the plot; in a short 112 px box with
+    // wrapped lines, tighten the band height so every line stays inside the plot.
+    const g = Math.max(18, Math.min(grid, Math.floor((H - 6) / rowCount)));
+    const band = g * rowCount;
+    const top = g === grid && band <= H - 6
+      ? Math.max(0, Math.min(H - band, Math.round(((H - band) / 2) / grid) * grid))
+      : Math.max(0, Math.round((H - band) / 2));
     const left = Math.round((W - blockW) / 2);
     ctx.fillStyle = col.rgba(col.surface, 0.9);
     ctx.strokeStyle = col.rgba(col.border, 0.9);
@@ -1335,10 +1354,9 @@ function drawChart() {
     ctx.fill(); ctx.stroke();
     const cx = W / 2;
     ctx.fillStyle = col.text; ctx.font = `600 13px ${col.sans}`;
-    ctx.fillText(EMPTY_CHART_TITLE, cx, top + grid / 2);
+    ctx.fillText(EMPTY_CHART_TITLE, cx, top + g / 2);
     ctx.fillStyle = col.muted; ctx.font = `12px ${col.sans}`;
-    ctx.fillText(EMPTY_CHART_HINT, cx, top + grid * 1.5);
-    ctx.fillText(EMPTY_CHART_PROTOCOLS, cx, top + grid * 2.5);
+    textLines.forEach((l, i) => ctx.fillText(l, cx, top + g * (i + 1.5)));
     ctx.textAlign = "start"; ctx.textBaseline = "alphabetic";
     return;
   }
