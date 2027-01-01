@@ -402,6 +402,38 @@ answers `hello`, FW-08).
   900/1240/760/390; mock flow at 900/390 verified export after reload with no
   `.bin`. Round 9 entry in `docs/ui-iterations.md`. Unverified on real hardware.
 
+## Round 10 — reset-line signal release for Espressif USB-JTAG, host-time coverage grading, visual check of Raw serial and Data quality (2026-12-29, round 10)
+
+- **ESP32-S3 USB-JTAG reset lines.** `clearResetSignals(port, stage)` calls
+  `port.setSignals({ requestToSend: false, dataTerminalReady: false })` only for
+  `VID 0x303a / PID 0x1001`; it runs right after `openSerialPort()` opens and
+  before every close attempt in `closePort()` (with or without a transport),
+  so the Select→Start handoff, Stop, banner read and disconnect all leave
+  RTS/DTR clear before Windows closes the port. A `setSignals` throw is logged
+  as a warning and the close/open continues; other USB IDs are untouched.
+  Tested with fake WebSerial ports (JTAG, non-JTAG, throwing setSignals) in the
+  selftest; still unverified on real hardware.
+- **Host-time coverage.** `computeMetrics(rows, badRows, expectedHz,
+  hostElapsedS)` adds `covered_s`, `host_elapsed_s` (wall time from Start to
+  finish) and `coverage_pct = min(100, covered_s / host_elapsed_s * 100)`.
+  The Data quality row shows `coverage X% (A s of B s) · resets N · longest gap
+  M ms` (warning text first when dropout/reset). CSV gains `trace.covered_s`,
+  `trace.host_elapsed_s`, `trace.coverage_pct`; JSON metrics carry the same
+  fields. Coverage is grading only: the pass/fail rule is unchanged and
+  incomplete runs still FAIL with the data-quality reason; threshold is Kai's
+  call. Every row is kept.
+- **Visual check and fix.** Viewed headless Chromium screenshots at 900 and
+  390 px after a mock run (Data section, and Raw serial toggled in Debugging).
+  The first pass showed the Data quality text squeezed into a 169 px value
+  column at 900 px (6 wrapped lines); `#mQualityRow` now stacks its label above
+  a full-width value and the clean text ends with `— OK`. Re-checked at 900
+  (241 px value, 2 lines) and 390 (350 px, 2 lines): no clipping, no overlap,
+  no horizontal page scroll. Raw serial (75x24) sits in the tool row below the
+  log, no overlap with Copy/Clear, active state visible. Screenshots
+  `docs/ui-review-alt/round10-{900,390}-{data,raw}.png`.
+- **Selftest.** 113 → 115 checks, 115 PASS / 0 FAIL local and deployed at 900
+  and 390. Mock flow: coverage shown, export after reload, schema v3 valid.
+
 ## Future roadmap — low priority, unvetted/unscoped
 
 ### Switchable USB modes (serial only / + MIDI / + HID / all three) — scoping, UNVERIFIED (2026-12-27)

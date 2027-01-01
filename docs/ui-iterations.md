@@ -2366,3 +2366,40 @@ Mock flow at 900 and 390: 0 dialogs, 0 errors, flash banner seen, export after
 reload enabled with no .bin, bin SHA carried, JSON schema 3. Local files in
 `/tmp/pw` only. Unverified: real hardware port handoff, real SEN-01 stream,
 touch, Firefox/Safari.
+
+## Round 10 — reset-line release before close, host-time coverage, visual check (2026-12-29, round 10)
+
+1. **Port reset on first Start.** Added `clearResetSignals(port, stage)`, a
+   guarded `port.setSignals({ requestToSend: false, dataTerminalReady: false })`
+   for Espressif USB-JTAG only (`VID 0x303a`, `PID 0x1001`; RTS then DTR). It
+   runs right after `openSerialPort()` opens and before every close attempt in
+   `closePort()` (with or without an esptool transport), covering the shared
+   Select→Start handoff, Stop, banner read and disconnect. A `setSignals` throw
+   is logged as a warning and the close/open continues; other USB IDs are not
+   touched. Fake-port selftest covers open call order, close call order,
+   non-JTAG untouched, and throwing `setSignals`. Unverified on hardware.
+2. **Coverage grading.** `computeMetrics(rows, badRows, expectedHz,
+   hostElapsedS)` adds `covered_s`, `host_elapsed_s` (host wall time Start to
+   finish) and `coverage_pct = min(100, covered_s / host_elapsed_s * 100)`.
+   `finishMeasure` records `hostElapsedS`; `recalcLastVerdict` keeps it. Data
+   quality row: `coverage 99.3% (3.0 s of 3.0 s) · resets 0 · longest gap 0 ms
+   — OK` (warning prefix when dropout/reset). CSV rows `trace.covered_s`,
+   `trace.host_elapsed_s`, `trace.coverage_pct`; JSON metrics carry the same.
+   Pass/fail rule unchanged; incomplete data still FAILs; every row kept.
+3. **Visual check.** Screenshots at 900 and 390 after a mock run (Data section
+   and Raw serial view). Found and fixed: Data quality value squeezed into a
+   169 px column at 900 px (6 lines). `#mQualityRow` now stacks label above a
+   full-width value; clean text ends `— OK`. Re-measured: 900 value 241 px, 2
+   lines; 390 value 350 px, 2 lines; no clipping, no overlap, no horizontal
+   scroll. Raw serial button 75x24 in the Debugging tool row, no overlap with
+   Copy/Clear, active state visible. Files:
+   `docs/ui-review-alt/round10-900-data.png`, `round10-390-data.png`,
+   `round10-900-raw.png`, `round10-390-raw.png` (viewed).
+
+Checks: `node --check app.js` OK; selftest 115 PASS / 0 FAIL local at 900 and
+390 (was 113; +2: ESP32-S3 USB-JTAG signal clear order and guard; coverage
+grading and export rows); mock export flow at 900: 0 dialogs, 0 errors,
+coverage shown (`coverage 98.9% (2.0 s of 2.0 s) · resets 0 · longest gap 0 ms
+— OK`), export after reload with no `.bin` enabled, CSV 24 columns, JSON
+schema 3, bin SHA carried. Unverified: real hardware (reset-line fix, first
+Start, SEN-01 stream), touch, Firefox/Safari.
