@@ -560,6 +560,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-dim)
 .data-grid .field-note { line-height: 18px; }
 #traceChart { display: block; flex: 1 1 112px; margin-top: var(--s-3); }
 .metrics { margin-top: var(--s-3); }
+/* Round 10: Data quality stacks its label above the value so the coverage,
+   reset and gap text uses the full Monitor width instead of a narrow column. */
+#mQualityRow { display: block; }
+#mQualityRow dt { margin-bottom: 2px; }
 
 /* Export */
 .export-actions { align-items: center; }

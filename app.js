@@ -821,17 +821,42 @@ function updateDevice(id, patch) {
 function isPortOpen(port) {
   try { return !!(port && (port.readable || port.writable)); } catch (_) { return false; }
 }
+function portUsbInfo(port) {
+  try { return port?.getInfo?.() || {}; } catch (_) { return {}; }
+}
+// Only Espressif USB-JTAG (VID 0x303a, PID 0x1001) drives EN/GPIO0 from RTS/DTR.
+// Leaving RTS/DTR asserted while Windows closes the port can reset the board
+// into the ROM bootloader.
+function isEspressifJtagPort(port) {
+  const info = portUsbInfo(port);
+  return info.usbVendorId === 0x303a && info.usbProductId === 0x1001;
+}
+// Clear RTS (reset) then DTR (GPIO0) on Espressif USB-JTAG only. A guard so a
+// platform without setSignals logs a warning and the close/open still goes on.
+async function clearResetSignals(port, stage) {
+  if (!isEspressifJtagPort(port) || typeof port.setSignals !== "function") return false;
+  try {
+    await port.setSignals({ requestToSend: false, dataTerminalReady: false });
+    return true;
+  } catch (e) {
+    log(`Warning: could not clear RTS/DTR ${stage} (Espressif USB-JTAG) — continuing: ${e?.message || e}`);
+    return false;
+  }
+}
 // Close a WebSerial port and wait until it really reports closed. esptool's
 // Transport.disconnect cancels its reader, waits for the lock, then closes; if
-// that fails or a stale lock remains, retry close a few times.
+// that fails or a stale lock remains, retry close a few times. On Espressif
+// USB-JTAG the reset lines are released before every close attempt.
 async function closePort(port, transport) {
   const race = (pr) => Promise.race([Promise.resolve(pr).catch(() => {}), sleep(1500)]);
   if (transport) {
+    if (port && isPortOpen(port)) await clearResetSignals(port, "before closing the port");
     try { await race(transport.disconnect()); } catch (_) {}
   }
   if (!port) return true;
   for (let i = 0; i < 3; i++) {
     if (!isPortOpen(port)) return true;
+    await clearResetSignals(port, "before closing the port");
     try { await race(port.close()); } catch (_) {}
     await sleep(80);
   }
@@ -840,13 +865,15 @@ async function closePort(port, transport) {
 // Open one port for the serial monitor / banner read. A stale open port (a
 // Stop that has not finished closing, an esptool release, a second tab) is
 // closed first and open is retried, so Start does not fail with "port is
-// already open" and does not lose the device row.
+// already open" and does not lose the device row. On Espressif USB-JTAG the
+// reset lines are cleared right after open so the reopen does not assert reset.
 async function openSerialPort(port) {
   if (!port) throw new Error("no serial port");
   for (let attempt = 0; attempt < 3; attempt++) {
     if (isPortOpen(port)) await closePort(port, null);
     try {
       await port.open({ baudRate: 115200 });
+      await clearResetSignals(port, "after opening the port");
       return true;
     } catch (e) {
       if (e?.name === "InvalidStateError" && attempt < 2) {
@@ -1348,11 +1375,12 @@ function traceTiming(rows) {
 function traceElapsedMs(rows) {
   return rows && rows.length > 1 ? traceTiming(rows).coveredMs : 0;
 }
-function computeMetrics(rows, badRows, expectedHz = 0) {
+function computeMetrics(rows, badRows, expectedHz = 0, hostElapsedS = 0) {
   const n = rows.length;
   const out = {
     rows: n, bad_rows: badRows,
-    duration_s: 0, rate_hz: 0, gaps: 0, resets: 0, gap_max_ms: 0, segments: 1,
+    duration_s: 0, covered_s: 0, host_elapsed_s: 0, coverage_pct: 0,
+    rate_hz: 0, gaps: 0, resets: 0, gap_max_ms: 0, segments: 1,
     data_warning: "", quality: "",
     pa_min: 0, pa_max: 0, pa_mean: 0, pa_p2p: 0, pa_stdev: 0,
     rise_ms: null, fall_ms: null, cc_max: 0,
@@ -1384,10 +1412,17 @@ function computeMetrics(rows, badRows, expectedHz = 0) {
   if (resets) qnotes.push(`timestamp reset (board reset or millis() restart) x${resets}`);
   if (gaps) qnotes.push(`${gaps} data gap(s), longest ${gapMaxMs} ms`);
   const dropout = resets > 0 || gaps > 0;
+  // Covered run length: sum over timestamp segments of (last - first + one sample interval).
+  const coveredS = n > 1 && medDt > 0 ? coveredMs / 1000 : 0;
+  // Host-time coverage: covered time divided by the host measurement window
+  // (wall time from Start to finish), capped at 100%. A grading metric only;
+  // it does not change the pass/fail gate.
+  const hostS = Number(hostElapsedS) > 0 ? Number(hostElapsedS) : coveredS;
+  const coveragePct = hostS > 0 ? Math.min(100, (coveredS / hostS) * 100) : 0;
   return {
     ...out,
-    // Covered run length: sum over timestamp segments of (last - first + one sample interval).
-    duration_s: n > 1 && medDt > 0 ? coveredMs / 1000 : 0,
+    duration_s: coveredS,
+    covered_s: coveredS, host_elapsed_s: hostS, coverage_pct: coveragePct,
     rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps, resets, gap_max_ms: gapMaxMs, segments,
     data_warning: dropout ? "data dropout or board reset during run; possible cable, USB or power glitch" : "",
     quality: qnotes.join("; "),
@@ -1627,9 +1662,10 @@ function renderMetrics(stop) {
   if (qRow) {
     qRow.hidden = false;
     const q = $("mQuality");
+    const cov = `coverage ${fmt(m.coverage_pct ?? 0, 1)}% (${fmt(m.covered_s ?? m.duration_s, 1)} s of ${fmt(m.host_elapsed_s ?? m.duration_s, 1)} s) · resets ${m.resets ?? 0} · longest gap ${m.gap_max_ms ?? 0} ms`;
     if (q) q.textContent = m.data_warning
-      ? `⚠ ${m.data_warning}${m.quality ? ` (${m.quality})` : ""}`
-      : "OK — no data gaps or timestamp resets";
+      ? `⚠ ${m.data_warning}${m.quality ? ` (${m.quality})` : ""} — ${cov}`
+      : `${cov} — OK`;
   }
   updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
 }
@@ -1643,7 +1679,8 @@ function finishMeasure(test) {
   state.measureTimeout = null;
   state.measureCancel = null;
   const rows = state.trace;
-  const m = computeMetrics(rows, state.traceBadRows, Number($("m-expected-rate")?.value) || 0);
+  const hostElapsedS = state.measureStartWall ? Math.max(0.001, (Date.now() - state.measureStartWall) / 1000) : 0;
+  const m = computeMetrics(rows, state.traceBadRows, Number($("m-expected-rate")?.value) || 0, hostElapsedS);
   const judged = judgeMeasurement(test, m, rows, state.measureRequestedS);
   const verdict = judged.verdict;
   const verdictReason = judged.reasons.join("; ");
@@ -1653,7 +1690,7 @@ function finishMeasure(test) {
     startedAt: new Date().toISOString(),
     tubeMm: Number($("m-tube").value) || 0, ventMm: Number($("m-vent").value) || 0,
     requestedS: state.measureRequestedS, traceBadRows: state.traceBadRows,
-    qualityNotes: judged.quality,
+    hostElapsedS, qualityNotes: judged.quality,
   };
   state.stops.push(stop);
   state.metricsShownFor = stop;
@@ -1679,7 +1716,7 @@ function recalcLastVerdict() {
   const stop = state.stops[state.stops.length - 1];
   if (!stop || !Array.isArray(stop.traceRows) || stop.traceRows.length < 2) return;
   const exp = Number($("m-expected-rate")?.value) || 0;
-  const m = computeMetrics(stop.traceRows, stop.traceBadRows ?? stop.metrics?.bad_rows ?? 0, exp);
+  const m = computeMetrics(stop.traceRows, stop.traceBadRows ?? stop.metrics?.bad_rows ?? 0, exp, stop.hostElapsedS || stop.metrics?.host_elapsed_s || 0);
   const judged = judgeMeasurement(stop.test, m, stop.traceRows, stop.requestedS ?? null);
   stop.metrics = m;
   stop.verdict = judged.verdict;
@@ -1913,6 +1950,9 @@ function buildSessionRows() {
     tn("trace.rows", m.rows, "count");
     tn("trace.bad_rows", m.bad_rows, "count");
     tn("trace.duration_s", fmt(m.duration_s, 3), "s");
+    tn("trace.covered_s", fmt(m.covered_s ?? m.duration_s, 3), "s");
+    tn("trace.host_elapsed_s", fmt(m.host_elapsed_s ?? m.duration_s, 3), "s");
+    tn("trace.coverage_pct", fmt(m.coverage_pct ?? 0, 2), "%");
     tn("trace.rate_hz", fmt(m.rate_hz, 2), "Hz");
     if (m.expected_hz) { tn("trace.expected_rate_hz", fmt(m.expected_hz, 2), "Hz"); tn("trace.rate_discrepancy_pct", fmt(m.discrepancy_pct, 2), "%"); }
     tn("trace.gaps", m.gaps, "count");
@@ -2329,6 +2369,11 @@ async function selfTest() {
     ok("data gap inside a segment is counted (longest gap ms) and FAILs with the data-quality warning",
       mGap.resets === 0 && mGap.gaps === 1 && mGap.gap_max_ms === 1010 && jGap.verdict === "fail" && jGap.reasons.some((r) => /^data quality:/.test(r) && /longest 1010 ms/.test(r)),
       `gaps ${mGap.gaps}, max ${mGap.gap_max_ms} ms, ${jGap.reasons[0]}`);
+    const mCov = computeMetrics(resetRows, 0, 100, 15.1);
+    const mCovClean = computeMetrics(clean100, 0, 100, 15.0);
+    ok("host-time coverage grades completeness without changing the verdict: reset run 15.0 s covered of 15.1 s host time ≈ 99.3% (still FAIL), clean 15 s run ≈ 100%",
+      Math.abs(mCov.covered_s - 15.0) < 0.02 && mCov.host_elapsed_s === 15.1 && Math.abs(mCov.coverage_pct - 99.34) < 0.02 && mCov.coverage_pct < 100 && judgeMeasurement("M-02", mCov, resetRows, 15).verdict === "fail" && mCov.resets === 1 && mCov.gap_max_ms === 0 && mCovClean.coverage_pct >= 99.9 && mCovClean.coverage_pct <= 100 && judgeMeasurement("M-02", mCovClean, clean100, 15).verdict === "pass",
+      `reset coverage ${fmt(mCov.coverage_pct, 2)}% (${fmt(mCov.covered_s, 2)} of ${mCov.host_elapsed_s} s), clean ${fmt(mCovClean.coverage_pct, 2)}%`);
     const liveTraceBak = state.trace, liveWallBak = state.measureStartWall, liveReqBak = state.measureRequestedS;
     state.trace = resetRows; state.measureStartWall = Date.now() - 5000; state.measureRequestedS = 15;
     liveUpdate();
@@ -2401,6 +2446,30 @@ async function selfTest() {
     await closePort(fp, null);
     ok("port handoff: a stale open port is closed before open, Stop close releases it, the next Start opens cleanly, and 'already open' is retried",
       fpOk1 && fpOk2 && fpOk3 && fpOk4 && !isPortOpen(fp), `opens ${fp.opens}, closes ${fp.closes}`);
+    // Pass 10: Espressif USB-JTAG reset lines cleared right after open and before close; guarded.
+    const sigEvents = [];
+    class JtagPort extends FakePort {
+      constructor() { super(); this.throwSignals = false; }
+      getInfo() { return { usbVendorId: 0x303a, usbProductId: 0x1001 }; }
+      async open(...a) { const r = await super.open(...a); sigEvents.push("open"); return r; }
+      async close() { sigEvents.push("close"); return super.close(); }
+      async setSignals(s) { sigEvents.push(`signals:rts=${s.requestToSend},dtr=${s.dataTerminalReady}`); if (this.throwSignals) throw new Error("setSignals failed"); }
+    }
+    const jp = new JtagPort();
+    await openSerialPort(jp);
+    const jOpenSig = sigEvents.join("|") === "open|signals:rts=false,dtr=false";
+    sigEvents.length = 0;
+    await closePort(jp, null);
+    const jCloseSig = sigEvents.join("|") === "signals:rts=false,dtr=false|close" && !isPortOpen(jp);
+    const other = new FakePort(); other.getInfo = () => ({ usbVendorId: 0x303a, usbProductId: 0x1000 });
+    let otherSig = 0; other.setSignals = async () => { otherSig++; };
+    await openSerialPort(other); await closePort(other, null);
+    const jp2 = new JtagPort(); jp2.throwSignals = true; jp2.readable = { locked: false }; jp2.writable = { locked: false };
+    const warnBefore = state.logText.length;
+    const jpClosed = await closePort(jp2, null);
+    const jpWarn = /could not clear RTS\/DTR before closing the port/.test(state.logText.slice(warnBefore)) && jpClosed && !isPortOpen(jp2);
+    ok("Espressif USB-JTAG (303a:1001): RTS then DTR cleared right after open and before close; other USB IDs untouched; a setSignals error is logged and close continues",
+      jOpenSig && jCloseSig && otherSig === 0 && jpWarn, `open ${jOpenSig}, close ${jCloseSig}, other signals ${otherSig}, guard ${jpWarn}`);
     // Export after reload without a .bin or build id: partial/failed run stays exportable, missing metadata marked.
     const runsBak = localStorage.getItem("toiki-runs"), lastFlashBak = localStorage.getItem("toiki-last-flash");
     const svBin = state.bin, svLast = state.lastFlash, svIds = selectedComponentIds(), svCommit = $("s-commit").value, svPio = $("s-pio").value, svPlat = $("s-platform").value, svHost = $("s-host").value;
@@ -2411,8 +2480,10 @@ async function selfTest() {
     const carrySha = identity().bin_sha256 === "a".repeat(64) && !identity().unreported_fields.includes("bin_sha256");
     state.lastFlash = null; state.bin = null; setSelectedComponents([]); refreshBuildPreview();
     $("s-commit").value = ""; $("s-pio").value = ""; $("s-platform").value = ""; $("s-host").value = "";
-    const partialStop = { test: "M-02", verdict: jReset.verdict, verdictReason: jReset.reasons.join("; "), measured: measuredText("M-02", mReset), metrics: mReset, traceFile: traceFileNameFor("M-02"), traceRows: resetRows, startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0, requestedS: 15, traceBadRows: 0, qualityNotes: jReset.quality };
+    const jCov = judgeMeasurement("M-02", mCov, resetRows, 15);
+    const partialStop = { test: "M-02", verdict: jCov.verdict, verdictReason: jCov.reasons.join("; "), measured: measuredText("M-02", mCov), metrics: mCov, traceFile: traceFileNameFor("M-02"), traceRows: resetRows, startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0, requestedS: 15, traceBadRows: 0, hostElapsedS: 15.1, qualityNotes: jCov.quality };
     state.stops.push(partialStop); state.metricsShownFor = partialStop; renderMetrics(partialStop);
+    const partQualityText = $("mQuality").textContent;
     refreshExportState();
     const expEnabled = !actionDisabled($("dlCsvBtn")) && !actionDisabled($("dlTraceBtn")) && !actionDisabled($("dlJsonBtn")) && !actionDisabled($("copyCsvBtn")) && !actionDisabled($("exportMenuBtn"));
     const partId = identity();
@@ -2420,16 +2491,18 @@ async function selfTest() {
     const partProblems = validateCsv(partCsv.text);
     const partStopId = String(stopsBakR9);
     const partRow = (metric) => partCsv.rows.find((r) => r.stop === partStopId && r.metric === metric);
-    const partOk = expEnabled && carrySha && partProblems.length === 0 && partId.bin_sha256 === "unreported" && partId.hardware_build_id === "unreported" && partId.components === "unreported" && ["bin_sha256", "hardware_build_id", "components"].every((f) => partId.unreported_fields.includes(f)) && partCsv.rows.every((r) => r.bin_sha256 === "unreported" && r.hardware_build_id === "unreported" && r.components === "unreported") && partRow("stop.verdict")?.value === "fail" && /data dropout or board reset/.test(partRow("trace.quality")?.value || "") && partRow("trace.resets")?.value === "1" && traceCsv(partialStop).split("\n").length - 2 === resetRows.length;
+    const partCovOk = /coverage 99\.3% \(15\.0 s of 15\.1 s\)/.test(partQualityText) && /resets 1/.test(partQualityText) && /longest gap 0 ms/.test(partQualityText) && /data dropout or board reset/.test(partQualityText) && partRow("trace.covered_s")?.value === "15.000" && partRow("trace.covered_s")?.unit === "s" && partRow("trace.host_elapsed_s")?.value === "15.100" && partRow("trace.coverage_pct")?.value === "99.34" && partRow("trace.coverage_pct")?.unit === "%";
+    const partOk = expEnabled && carrySha && partProblems.length === 0 && partCovOk && partId.bin_sha256 === "unreported" && partId.hardware_build_id === "unreported" && partId.components === "unreported" && ["bin_sha256", "hardware_build_id", "components"].every((f) => partId.unreported_fields.includes(f)) && partCsv.rows.every((r) => r.bin_sha256 === "unreported" && r.hardware_build_id === "unreported" && r.components === "unreported") && partRow("stop.verdict")?.value === "fail" && /data dropout or board reset/.test(partRow("trace.quality")?.value || "") && partRow("trace.resets")?.value === "1" && traceCsv(partialStop).split("\n").length - 2 === resetRows.length;
     const partJson = JSON.parse(sessionJson());
-    const partJsonOk = partJson.stops[partJson.stops.length - 1].quality_notes.some((q) => /data dropout or board reset/.test(q)) && partJson.stops[partJson.stops.length - 1].verdict === "fail" && partJson.session.bin_sha256 === "unreported";
+    const partJsonStop = partJson.stops[partJson.stops.length - 1];
+    const partJsonOk = partJsonStop.quality_notes.some((q) => /data dropout or board reset/.test(q)) && partJsonStop.verdict === "fail" && partJson.session.bin_sha256 === "unreported" && partJsonStop.metrics.covered_s === 15 && partJsonStop.metrics.coverage_pct > 99.3 && partJsonStop.metrics.coverage_pct < 99.4 && partJsonStop.metrics.host_elapsed_s === 15.1;
     persistRuns();
     state.stops = []; state.metricsShownFor = null;
     restoreRuns(); // same as a page reload without a .bin
     refreshExportState();
     const reloadOk = state.stops.length === stopsBakR9 + 1 && !actionDisabled($("dlCsvBtn")) && !actionDisabled($("dlTraceBtn")) && !actionDisabled($("dlJsonBtn")) && !actionDisabled($("copyCsvBtn")) && state.stops[state.stops.length - 1].verdict === "fail" && validateCsv(sessionCsv().text).length === 0;
-    ok("partial/failed run stays exportable with no .bin and no build id (reload included): bin SHA carried from last flash or marked unreported, schema v3 valid, dropout noted and failing",
-      partOk && partJsonOk && reloadOk, `enabled ${expEnabled}, carrySha ${carrySha}, problems ${partProblems.length}, reload ${reloadOk}`);
+    ok("partial/failed run stays exportable with no .bin and no build id (reload included): coverage shown and exported, bin SHA carried or unreported, schema v3 valid, dropout noted and failing",
+      partOk && partJsonOk && reloadOk, `enabled ${expEnabled}, carrySha ${carrySha}, problems ${partProblems.length}, reload ${reloadOk}, quality "${partQualityText.slice(0, 90)}"`);
     state.stops.splice(stopsBakR9); state.metricsShownFor = null;
     state.bin = svBin; state.lastFlash = svLast; setSelectedComponents(svIds); refreshBuildPreview();
     $("s-commit").value = svCommit; $("s-pio").value = svPio; $("s-platform").value = svPlat; $("s-host").value = svHost;
