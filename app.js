@@ -13,6 +13,14 @@ const TEST_VERSIONS = { "M-02": "M-02 v1", "M-03": "M-03 v1" };
 // noise floor and drift, short enough to start a bench run quickly. M-03 keeps
 // the ~10 s gentle-breath window the protocol was drafted around.
 const DEFAULT_DURATION_S = { "M-02": 15, "M-03": 10 };
+// Fixed SEN-01 firmware streams at about 100.0 Hz; the rate gate flags >10% off.
+const DEFAULT_EXPECTED_RATE = 100;
+// Boot banners the after-flash check accepts (each supported firmware prints one).
+const SUPPORTED_BANNERS = [
+  { name: "Custom Controller", re: /Custom Controller/i },
+  { name: "SEN-01 bring-up", re: /SEN-01\s+bring-up/i },
+];
+const RAW_LINE_CAP = 6000;
 const TRANSPORTS = ["USB serial", "BLE MIDI", "Wi-Fi LAN RTP", "Mock"];
 const ENDPOINT_META = {
   "USB serial": { placeholder: "/dev/cu.usbmodem", help: "Endpoint for USB serial, for example /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
@@ -76,8 +84,16 @@ const state = {
   measureRequestedS: 0,
   measureTest: null,
   measureBadExamples: [],
+  measureStartWall: 0,
+  measureResetLogged: false,
   trace: [], // { t_ms, raw_hPa, smoothed_hPa, delta_hPa, cc, tube_mm, vent_mm }
   traceBadRows: 0,
+  rawLines: [], // every serial line captured this page: { t, kind, text }
+  rawDropped: 0,
+  showRaw: false,
+  logText: "",
+  lastFlash: null, // { name, sha256, at } from the last completed flash
+  metricsShownFor: null,
   stops: [], // completed stops: { test, verdict, measured, metrics, traceFile, startedAt }
   exportedOnce: false,
 };
@@ -85,11 +101,61 @@ const state = {
 // ---------------------------------------------------------------- utils
 function log(msg) {
   const el = $("log");
+  if (!el) return;
   const t = new Date().toLocaleTimeString("en-GB", { hour12: false });
-  el.textContent += `[${t}] ${msg}\n`;
-  el.scrollTop = el.scrollHeight;
+  state.logText += `[${t}] ${msg}\n`;
+  if (!state.showRaw) {
+    el.textContent = state.logText;
+    el.scrollTop = el.scrollHeight;
+  }
   const sr = $("srStatus");
   if (sr) sr.textContent = msg;
+}
+// Raw serial capture: every line from the board (boot, # diagnostics, bad and
+// valid rows), capped, shown in the Debugging box by the Raw serial toggle.
+function recordRawLine(line, parsed = null) {
+  const raw = String(line ?? "").replace(/\r+$/, "");
+  if (!raw.trim()) return;
+  const p = parsed || classifySerialLine(raw);
+  let kind = "row";
+  if (p.type === "comment") kind = raw.trim().startsWith("#") ? "diag" : "blank";
+  else if (p.type === "header") kind = "header";
+  else if (p.type === "bad") kind = /^[A-Za-z]/.test(raw.trim()) || !/\d/.test(raw) ? "boot" : "bad";
+  state.rawLines.push({ t: new Date().toLocaleTimeString("en-GB", { hour12: false }), kind, text: raw });
+  if (state.rawLines.length > RAW_LINE_CAP) {
+    state.rawDropped += state.rawLines.length - RAW_LINE_CAP;
+    state.rawLines.splice(0, state.rawLines.length - RAW_LINE_CAP);
+  }
+  if (state.showRaw && !state.rawPending) {
+    state.rawPending = true;
+    const flush = () => { state.rawPending = false; if (state.showRaw) renderRawView(); };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(flush); else flush();
+  }
+}
+function rawViewText() {
+  const head = `Raw serial lines: ${state.rawLines.length}${state.rawDropped ? ` (+${state.rawDropped} older dropped)` : ""} — boot, # diagnostics, bad and valid rows. Click Raw serial again to return to the page log.`;
+  const body = state.rawLines.length
+    ? state.rawLines.map((l) => `[${l.t}] [${l.kind}] ${l.text}`).join("\n") + "\n"
+    : "(no serial lines captured yet — flash or start a measurement to capture boot, diagnostic and data lines)\n";
+  return head + "\n" + body;
+}
+function renderRawView() {
+  const el = $("log");
+  if (!el) return;
+  el.textContent = rawViewText();
+  el.scrollTop = el.scrollHeight;
+}
+function renderLog() {
+  const el = $("log");
+  if (!el) return;
+  if (state.showRaw) renderRawView();
+  else { el.textContent = state.logText; el.scrollTop = el.scrollHeight; }
+}
+function setRawView(on) {
+  state.showRaw = !!on;
+  const b = $("rawToggleBtn");
+  if (b) { b.setAttribute("aria-pressed", state.showRaw ? "true" : "false"); b.classList.toggle("is-active", state.showRaw); }
+  renderLog();
 }
 function setFlashStatus(text, kind = "info") {
   const el = $("flashStatus");
@@ -416,16 +482,16 @@ function actionDisabled(el) {
   return !!el && el.getAttribute("aria-disabled") === "true";
 }
 function refreshExportState() {
+  // Export needs only a completed measurement. A missing .bin, build id or
+  // other metadata is marked unreported in the files; it never hides the data.
   const missing = [];
-  if (!state.bin || state.bin.valid === false) missing.push("a valid .bin (flash panel)");
-  if (!hardwareBuildId()) missing.push("a hardware build id (session panel)");
-  if (state.stops.length === 0) missing.push("at least one completed measurement");
+  if (state.stops.length === 0) missing.push("a completed measurement");
   const ok = missing.length === 0;
-  const reason = "Export is disabled until: " + missing.join("; ") + ".";
+  const reason = "Export is disabled until a measurement has completed (press Start measurement, then Stop or wait for the duration).";
   const helps = {
-    dlCsvBtn: ok ? "Download the session CSV: schema v3, 24 columns, one row per metric with session identity on every row (transport + endpoint), an explicit unreported flag, verdict reasons, and picked components as names + Adafruit model." : reason,
-    dlTraceBtn: ok ? "Download the raw sample trace CSV for each completed measurement stop." : reason,
-    dlJsonBtn: ok ? "Download the structured session JSON: identity, transport + endpoint, unreported flag, json_file name, stops, metrics, verdict reasons and trace file names." : reason,
+    dlCsvBtn: ok ? "Download the session CSV: schema v3, 24 columns, one row per metric with session identity on every row (transport + endpoint), an explicit unreported flag, verdict reasons, data-quality notes, and picked components as names + Adafruit model." : reason,
+    dlTraceBtn: ok ? "Download the raw sample trace CSV for each completed measurement stop (all rows, including both segments after a board reset)." : reason,
+    dlJsonBtn: ok ? "Download the structured session JSON: identity, transport + endpoint, unreported flag, json_file name, stops, metrics, data-quality notes, verdict reasons and trace file names." : reason,
     copyCsvBtn: ok ? "Copy the session CSV text to the clipboard." : reason,
   };
   for (const [id, help] of Object.entries(helps)) {
@@ -448,7 +514,7 @@ function refreshExportState() {
   updateUnreportedNote();
   refreshBuildPreview();
 }
-const UNREPORTED_HELP_TAIL = "Empty fields are written as unreported and listed in the CSV unreported column and the JSON unreported_fields list. Export stays allowed and the flag travels with the session. Firmware version stays unreported until the firmware answers hello (FW-08).";
+const UNREPORTED_HELP_TAIL = "Empty or unknown fields (including bin_sha256, hardware_build_id and components after a reload or with no .bin loaded) are written as unreported and listed in the CSV unreported column and the JSON unreported_fields list. Export stays allowed and the flag travels with the session. Firmware version stays unreported until the firmware answers hello (FW-08).";
 function updateUnreportedNote() {
   const el = $("unreportedNote");
   if (!el) return;
@@ -752,10 +818,46 @@ function updateDevice(id, patch) {
   renderDevices();
   refreshFlashControls();
 }
+function isPortOpen(port) {
+  try { return !!(port && (port.readable || port.writable)); } catch (_) { return false; }
+}
+// Close a WebSerial port and wait until it really reports closed. esptool's
+// Transport.disconnect cancels its reader, waits for the lock, then closes; if
+// that fails or a stale lock remains, retry close a few times.
 async function closePort(port, transport) {
-  const race = (pr) => Promise.race([pr.catch(() => {}), sleep(1500)]);
-  try { await race(transport?.disconnect() || Promise.resolve()); } catch (_) {}
-  try { await race(port?.close() || Promise.resolve()); } catch (_) {}
+  const race = (pr) => Promise.race([Promise.resolve(pr).catch(() => {}), sleep(1500)]);
+  if (transport) {
+    try { await race(transport.disconnect()); } catch (_) {}
+  }
+  if (!port) return true;
+  for (let i = 0; i < 3; i++) {
+    if (!isPortOpen(port)) return true;
+    try { await race(port.close()); } catch (_) {}
+    await sleep(80);
+  }
+  return !isPortOpen(port);
+}
+// Open one port for the serial monitor / banner read. A stale open port (a
+// Stop that has not finished closing, an esptool release, a second tab) is
+// closed first and open is retried, so Start does not fail with "port is
+// already open" and does not lose the device row.
+async function openSerialPort(port) {
+  if (!port) throw new Error("no serial port");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (isPortOpen(port)) await closePort(port, null);
+    try {
+      await port.open({ baudRate: 115200 });
+      return true;
+    } catch (e) {
+      if (e?.name === "InvalidStateError" && attempt < 2) {
+        await closePort(port, null);
+        await sleep(200);
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw new Error("port is still busy — press × on the device row to release it, then press Start again");
 }
 async function disconnectDevice(id, { logIt = true } = {}) {
   const d = state.devices.find((x) => x.id === id);
@@ -774,8 +876,8 @@ async function disconnectDevice(id, { logIt = true } = {}) {
 }
 async function releaseTransportKeepDevice(d) {
   // Shared-device model: one connected row serves Flash + Measure.
-  // Releasing the loader transport frees the port for Measure (or a fresh
-  // identify) without discarding the device; explicit × disconnects fully.
+  // Release the esptool loader transport and make sure the port is really
+  // closed, keeping the device row and port for Measure (or a fresh identify).
   if (!d) return;
   await closePort(d.port, d.transport);
   d.transport = null; d.loader = null; d.needsIdentify = d.kind === "real";
@@ -907,12 +1009,16 @@ async function flashBin() {
     if (state.mode === "mock") await mockFlash();
     else await realFlash();
     if (state.flash.cancel) throw new Error("Flash cancelled by user");
+    // Release esptool's transport completely before the banner read so the
+    // same port can be opened cleanly for the banner check and later Measure.
+    if (targetId) await releaseTransportKeepDevice(state.devices.find((d) => d.id === targetId));
+    recordLastFlash();
     setFlashState("idle");
     setFlashStatus("Flash written and verified. Checking for the boot banner…", "ok");
     const bannerSeen = await verifyAfterFlash(targetId);
     if (targetId) await releaseTransportKeepDevice(state.devices.find((d) => d.id === targetId));
     setFlashStatus(bannerSeen
-      ? "Flash complete — boot banner seen. Reconnect + identify before the next flash or backup."
+      ? "Flash complete — boot banner seen. Select again before the next flash or backup; Start in Monitor reuses this port."
       : "Flash complete — bytes written and MD5-checked. No boot banner in 5 s (advisory: the port often re-enumerates after reset).", bannerSeen ? "ok" : "warn");
   } catch (e) {
     const cancelled = /cancel/i.test(e?.message || "");
@@ -925,6 +1031,17 @@ async function flashBin() {
     log("Port released; device left in download mode. Reconnect + identify before re-flashing — hold BOOT, tap RESET, release BOOT if the port is unresponsive.");
   } finally { state.flash.op = ""; }
   refreshExportState();
+}
+function recordLastFlash() {
+  if (!state.bin || !state.bin.sha256) return;
+  state.lastFlash = { name: state.bin.name, sha256: state.bin.sha256, at: new Date().toISOString() };
+  try { localStorage.setItem("toiki-last-flash", JSON.stringify(state.lastFlash)); } catch (_) {}
+  refreshExportState();
+}
+function detectBanner(text) {
+  const s = String(text || "");
+  for (const b of SUPPORTED_BANNERS) if (b.re.test(s)) return b.name;
+  return null;
 }
 async function mockFlash() {
   const total = state.bin.size;
@@ -970,10 +1087,21 @@ async function verifyAfterFlash(targetId = state.activeDeviceId) {
   const port = dev?.port;
   if (!port) { log("After-flash check skipped: no port held."); return false; }
   try {
-    await port.open({ baudRate: 115200 });
+    await openSerialPort(port);
     const reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
     let buf = "";
-    let ok = false;
+    let pending = "";
+    let banner = null;
+    // Boot lines go to the Raw serial view as well as the banner check.
+    const capture = (text, flush = false) => {
+      pending += text;
+      let i;
+      while ((i = pending.indexOf("\n")) >= 0) {
+        recordRawLine(pending.slice(0, i), null);
+        pending = pending.slice(i + 1);
+      }
+      if (flush && pending.trim()) { recordRawLine(pending, null); pending = ""; }
+    };
     const timer = setTimeout(() => reader.cancel().catch(() => {}), 5000);
     try {
       while (true) {
@@ -981,25 +1109,29 @@ async function verifyAfterFlash(targetId = state.activeDeviceId) {
         if (done) break;
         if (value) {
           buf += value;
-          if (/Custom Controller/i.test(buf)) { ok = true; break; }
+          capture(value);
+          banner = detectBanner(buf);
+          if (banner) break;
         }
       }
     } finally {
       clearTimeout(timer);
-      try { reader.cancel(); } catch (_) {}
+      capture("", true);
+      try { await reader.cancel(); } catch (_) {}
       try { reader.releaseLock(); } catch (_) {}
     }
-    await port.close().catch(() => {});
-    if (ok) {
-      log("After-flash check: boot banner seen on CDC.");
-      if (dev) updateDevice(dev.id, { verify: "Boot banner seen" });
+    await closePort(port, null);
+    if (banner) {
+      log(`After-flash check: boot banner seen on CDC (${banner}).`);
+      if (dev) updateDevice(dev.id, { verify: `Boot banner seen (${banner})` });
       return true;
     }
-    log("After-flash check advisory: no boot banner on CDC within 5 s. This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
+    log("After-flash check advisory: no supported boot banner on CDC within 5 s (accepted: " + SUPPORTED_BANNERS.map((b) => b.name).join(", ") + "). This is NOT proof the flash failed — the port often re-enumerates after reset. Check the device/screen, or use recovery steps.");
     if (dev) updateDevice(dev.id, { verify: "No banner in 5 s (advisory)" });
     return false;
   } catch (e) {
     log("After-flash check error: " + (e?.message || e));
+    await closePort(port, null);
     if (dev) updateDevice(dev.id, { verify: "Check error — " + (e?.message || e) });
     return false;
   }
@@ -1185,24 +1317,54 @@ function rateCheck(actualHz, expectedHz) {
   const pct = ((actualHz - expected) / expected) * 100;
   return { expected_hz: expected, discrepancy_pct: pct, flagged: Math.abs(pct) > 10 };
 }
+// Timestamp timing across the trace. A board reset restarts millis(), so the
+// last timestamp falls below the first: split the rows into segments at every
+// backward jump, keep every row, and sum the covered span of each segment.
+// Forward jumps over 2x the median interval count as data gaps.
+function traceTiming(rows) {
+  const t = rows.map((r) => Number(r.t_ms) || 0);
+  const dts = [];
+  let resets = 0;
+  for (let i = 1; i < t.length; i++) {
+    const dt = t[i] - t[i - 1];
+    if (dt < 0) resets++;
+    else dts.push(dt);
+  }
+  const medDt = median(dts);
+  let gaps = 0, gapMaxMs = 0;
+  if (medDt > 0) {
+    for (const dt of dts) if (dt > 2 * medDt) { gaps++; if (dt > gapMaxMs) gapMaxMs = dt; }
+  }
+  let coveredMs = 0, segStart = 0;
+  for (let i = 1; i <= t.length; i++) {
+    const brk = i === t.length || t[i] < t[i - 1];
+    if (!brk) continue;
+    const n = i - segStart;
+    coveredMs += (t[i - 1] - t[segStart]) + (n > 1 && medDt > 0 ? medDt : 0);
+    segStart = i;
+  }
+  return { medDt, resets, gaps, gapMaxMs, coveredMs: Math.max(0, coveredMs), segments: resets + 1 };
+}
+function traceElapsedMs(rows) {
+  return rows && rows.length > 1 ? traceTiming(rows).coveredMs : 0;
+}
 function computeMetrics(rows, badRows, expectedHz = 0) {
   const n = rows.length;
   const out = {
     rows: n, bad_rows: badRows,
-    duration_s: 0, rate_hz: 0, gaps: 0,
+    duration_s: 0, rate_hz: 0, gaps: 0, resets: 0, gap_max_ms: 0, segments: 1,
+    data_warning: "", quality: "",
     pa_min: 0, pa_max: 0, pa_mean: 0, pa_p2p: 0, pa_stdev: 0,
     rise_ms: null, fall_ms: null, cc_max: 0,
   };
   if (!n) return out;
   const d = rows.map((r) => r.delta_hPa * 100); // Pa
-  const t = rows.map((r) => r.t_ms);
+  const t = rows.map((r) => Number(r.t_ms) || 0);
   const cc = rows.map((r) => r.cc);
   const mean = d.reduce((a, b) => a + b, 0) / n;
   const stdev = Math.sqrt(d.reduce((a, b) => a + (b - mean) ** 2, 0) / n);
-  const dts = [];
-  for (let i = 1; i < t.length; i++) dts.push(t[i] - t[i - 1]);
-  const medDt = median(dts);
-  const gaps = medDt > 0 ? dts.filter((x) => x > 2 * medDt).length : 0;
+  const timing = traceTiming(rows);
+  const { medDt, resets, gaps, gapMaxMs, coveredMs, segments } = timing;
   const lo = Math.min(...d), hi = Math.max(...d);
   const exc = Math.max(0, hi - lo);
   let riseMs = null, fallMs = null;
@@ -1215,12 +1377,20 @@ function computeMetrics(rows, badRows, expectedHz = 0) {
     const j90 = d.findIndex((v, i) => i > iPeak && v <= l90);
     const j10 = j90 >= 0 ? d.findIndex((v, i) => i > j90 && v <= l10) : -1;
     if (j90 >= 0 && j10 > j90) fallMs = t[j10] - t[j90];
+    if (riseMs !== null && riseMs < 0) riseMs = null;
+    if (fallMs !== null && fallMs < 0) fallMs = null;
   }
+  const qnotes = [];
+  if (resets) qnotes.push(`timestamp reset (board reset or millis() restart) x${resets}`);
+  if (gaps) qnotes.push(`${gaps} data gap(s), longest ${gapMaxMs} ms`);
+  const dropout = resets > 0 || gaps > 0;
   return {
     ...out,
-    // Covered run length: last timestamp - first timestamp + one sample interval.
-    duration_s: n > 1 && medDt > 0 ? (t[n - 1] - t[0] + medDt) / 1000 : 0,
-    rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps,
+    // Covered run length: sum over timestamp segments of (last - first + one sample interval).
+    duration_s: n > 1 && medDt > 0 ? coveredMs / 1000 : 0,
+    rate_hz: medDt > 0 ? 1000 / medDt : 0, gaps, resets, gap_max_ms: gapMaxMs, segments,
+    data_warning: dropout ? "data dropout or board reset during run; possible cable, USB or power glitch" : "",
+    quality: qnotes.join("; "),
     ...rateCheck(medDt > 0 ? 1000 / medDt : 0, expectedHz),
     pa_min: lo, pa_max: hi, pa_mean: mean, pa_p2p: exc, pa_stdev: stdev,
     rise_ms: riseMs, fall_ms: fallMs, cc_max: Math.max(...cc),
@@ -1229,14 +1399,20 @@ function computeMetrics(rows, badRows, expectedHz = 0) {
 // Verdict gates (round 3): a run can never PASS when
 // - the measured sample rate differs from the expected rate by more than 10%;
 // - the actual run duration is shorter than the selected protocol duration;
-// - the trace has no usable samples, or the test limits fail.
-// judgeMeasurement returns the verdict and the human-readable reasons so the
-// UI and the export can show why a run failed.
+// - the trace has no usable timing, or the test limits fail.
+// Round 9: a reset or data gap is a separate data-quality note AND a FAIL
+// reason (do not auto-pass incomplete data). Bad/boot lines never fail a run.
 function judgeMeasurement(test, m, rows, expectedS = null) {
   if (!m || !Number.isFinite(m.pa_p2p) || m.rows < 2 || !(m.duration_s > 0)) {
-    return { verdict: "fail", reasons: [`no usable samples (${m?.rows ?? 0} rows, ${m?.bad_rows ?? 0} bad rows)`] };
+    const why = m && m.rows >= 2 ? "timestamps give no covered duration" : "no usable samples";
+    return { verdict: "fail", reasons: [`${why} (${m?.rows ?? 0} rows, ${m?.bad_rows ?? 0} bad rows)`], quality: [] };
   }
-  const reasons = [];
+  const reasons = [], quality = [];
+  if (m.data_warning) {
+    const q = m.data_warning + (m.quality ? ` (${m.quality})` : "");
+    quality.push(q);
+    reasons.push("data quality: " + q);
+  }
   if (m.expected_hz && m.flagged) {
     reasons.push(`rate: measured ${fmt(m.rate_hz, 1)} Hz vs expected ${fmt(m.expected_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%, over the 10% limit)`);
   }
@@ -1256,15 +1432,16 @@ function judgeMeasurement(test, m, rows, expectedS = null) {
       if (!(tailMean < 0.1 * peak)) reasons.push(`M-03: tail did not return below 10% of peak (tail mean ${fmt(tailMean / 100)} hPa)`);
     }
   }
-  return { verdict: reasons.length ? "fail" : "pass", reasons };
+  return { verdict: reasons.length ? "fail" : "pass", reasons, quality };
 }
 function verdictFor(test, m, rows, expectedS = null) {
   return judgeMeasurement(test, m, rows, expectedS).verdict;
 }
 function measuredText(test, m) {
   if (m.rows < 2) return `no usable samples (${m.rows} rows, ${m.bad_rows} bad rows)`;
-  if (test === "M-02") return `p-p ${fmt(m.pa_p2p / 100)} hPa over ${fmt(m.duration_s, 1)} s, ${m.rows} rows, rate ${fmt(m.rate_hz, 1)} Hz`;
-  return `peak ${fmt(m.pa_max / 100)} hPa, CC max ${m.cc_max}, rise ${m.rise_ms ?? "—"} ms, fall ${m.fall_ms ?? "—"} ms`;
+  const q = (m.resets ? `, ${m.resets} reset(s)` : "") + (m.gaps ? `, ${m.gaps} gap(s)` : "");
+  if (test === "M-02") return `p-p ${fmt(m.pa_p2p / 100)} hPa over ${fmt(m.duration_s, 1)} s, ${m.rows} rows, rate ${fmt(m.rate_hz, 1)} Hz${q}`;
+  return `peak ${fmt(m.pa_max / 100)} hPa, CC max ${m.cc_max}, rise ${m.rise_ms ?? "—"} ms, fall ${m.fall_ms ?? "—"} ms${q}`;
 }
 const EMPTY_CHART_TITLE = "No samples yet";
 const EMPTY_CHART_HINT = "Start a measurement to plot Δp (hPa) over time.";
@@ -1387,8 +1564,41 @@ function liveUpdate() {
   $("liveDelta").textContent = last ? fmt(last.delta_hPa) : "—";
   $("liveCc").textContent = last ? last.cc : "—";
   $("liveN").textContent = state.trace.length;
-  const el = state.trace.length > 1 ? (state.trace[state.trace.length - 1].t_ms - state.trace[0].t_ms) / 1000 : 0;
+  // Elapsed is wall-clock run time clamped to the requested duration, so a
+  // board reset (millis() restart) can never show a negative or countdown time.
+  const wall = state.measureStartWall ? (Date.now() - state.measureStartWall) / 1000 : 0;
+  const el = Math.max(0, state.measureRequestedS ? Math.min(wall, state.measureRequestedS) : wall);
   $("liveT").textContent = fmt(el, 1) + " s";
+}
+function persistRuns() {
+  try {
+    const stops = state.stops.slice(-12).map((s) => ({
+      test: s.test, verdict: s.verdict, verdictReason: s.verdictReason || "", measured: s.measured,
+      metrics: s.metrics, traceFile: s.traceFile, traceRows: s.traceRows || [],
+      startedAt: s.startedAt, tubeMm: s.tubeMm, ventMm: s.ventMm,
+      requestedS: s.requestedS ?? null, traceBadRows: s.traceBadRows ?? s.metrics?.bad_rows ?? 0,
+      qualityNotes: s.qualityNotes || [],
+    }));
+    localStorage.setItem("toiki-runs", JSON.stringify({ v: 1, stops }));
+  } catch (_) {
+    log("Warning: could not save completed runs in this browser (storage full). Export before reloading the page.");
+  }
+}
+function restoreRuns() {
+  try {
+    const o = JSON.parse(localStorage.getItem("toiki-runs") || "null");
+    if (!o || !Array.isArray(o.stops) || !o.stops.length) return;
+    state.stops = o.stops;
+    const last = state.stops[state.stops.length - 1];
+    log(`Restored ${state.stops.length} completed measurement(s) from the last session (${last.test}, ${String(last.verdict).toUpperCase()}). Export stays enabled without a .bin; missing metadata is marked unreported.`);
+    if (last && last.metrics) { state.metricsShownFor = last; renderMetrics(last); }
+  } catch (_) {}
+}
+function restoreLastFlash() {
+  try {
+    const o = JSON.parse(localStorage.getItem("toiki-last-flash") || "null");
+    if (o && typeof o.sha256 === "string" && /^[0-9a-f]{64}$/i.test(o.sha256)) state.lastFlash = { name: o.name || "", sha256: o.sha256, at: o.at || "" };
+  } catch (_) {}
 }
 function updateRateHelper(actualHz) {
   const exp = Number($("m-expected-rate")?.value) || 0;
@@ -1397,6 +1607,31 @@ function updateRateHelper(actualHz) {
     const rm = $("rateMeasured");
     if (rm) rm.textContent = actualHz === "" || actualHz === null ? "—" : fmt(actualHz, 1);
   }
+}
+function renderMetrics(stop) {
+  const m = stop.metrics;
+  $("metrics").hidden = false;
+  $("mVerdict").textContent = String(stop.verdict).toUpperCase();
+  const vrRow = $("mVerdictReasonRow");
+  if (vrRow) vrRow.hidden = !stop.verdictReason;
+  $("mVerdictReason").textContent = stop.verdictReason || "—";
+  $("mP2p").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_p2p / 100)} hPa (${fmt(m.pa_p2p, 1)} Pa)`;
+  $("mMean").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_mean / 100)} / ${fmt(m.pa_stdev / 100)} hPa`;
+  $("mPeak").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
+  $("mRise").textContent = `${m.rise_ms ?? "—"} / ${m.fall_ms ?? "—"} ms`;
+  $("mRate").textContent = `${fmt(m.rate_hz, 1)} Hz / ${m.gaps} gaps / ${m.resets ?? 0} resets / ${m.rows} rows`;
+  $("mRateCheck").textContent = m.expected_hz
+    ? `expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%)${m.flagged ? " — ⚠ rate discrepancy >10%" : ""}`
+    : "no expected rate set";
+  const qRow = $("mQualityRow");
+  if (qRow) {
+    qRow.hidden = false;
+    const q = $("mQuality");
+    if (q) q.textContent = m.data_warning
+      ? `⚠ ${m.data_warning}${m.quality ? ` (${m.quality})` : ""}`
+      : "OK — no data gaps or timestamp resets";
+  }
+  updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
 }
 function finishMeasure(test) {
   if (state.measureFinished) return;
@@ -1417,33 +1652,43 @@ function finishMeasure(test) {
     traceFile: traceFileNameFor(test), traceRows: rows.map((r) => ({ ...r })),
     startedAt: new Date().toISOString(),
     tubeMm: Number($("m-tube").value) || 0, ventMm: Number($("m-vent").value) || 0,
+    requestedS: state.measureRequestedS, traceBadRows: state.traceBadRows,
+    qualityNotes: judged.quality,
   };
   state.stops.push(stop);
-  $("metrics").hidden = false;
-  $("mVerdict").textContent = verdict.toUpperCase();
-  const vrRow = $("mVerdictReasonRow");
-  if (vrRow) vrRow.hidden = !verdictReason;
-  $("mVerdictReason").textContent = verdictReason || "—";
-  $("mP2p").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_p2p / 100)} hPa (${fmt(m.pa_p2p, 1)} Pa)`;
-  $("mMean").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_mean / 100)} / ${fmt(m.pa_stdev / 100)} hPa`;
-  $("mPeak").textContent = m.rows < 2 ? "—" : `${fmt(m.pa_max / 100)} hPa / CC ${m.cc_max}`;
-  $("mRise").textContent = `${m.rise_ms ?? "—"} / ${m.fall_ms ?? "—"} ms`;
-  $("mRate").textContent = `${fmt(m.rate_hz, 1)} Hz / ${m.gaps} gaps / ${m.rows} rows`;
-  $("mRateCheck").textContent = m.expected_hz
-    ? `expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${m.discrepancy_pct >= 0 ? "+" : ""}${fmt(m.discrepancy_pct, 1)}%)${m.flagged ? " — ⚠ rate discrepancy >10%" : ""}`
-    : "no expected rate set";
-  updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
+  state.metricsShownFor = stop;
+  renderMetrics(stop);
   if (m.flagged) log(`⚠ Sampling rate discrepancy: expected ${fmt(m.expected_hz, 1)} Hz, actual ${fmt(m.rate_hz, 1)} Hz (${fmt(m.discrepancy_pct, 1)}%). Check firmware ODR/oversampling settings.`);
+  if (m.data_warning) log(`⚠ Data quality: ${m.data_warning}${m.quality ? ` (${m.quality})` : ""}. All ${m.rows} rows from both segments are kept in the trace and export.`);
   setMeasureState("done — " + verdict);
   log(`${test} done: ${stop.measured} → ${verdict}${verdictReason ? " (" + verdictReason + ")" : ""}.`);
   if (m.bad_rows > 0) {
     const ex = (state.measureBadExamples || []).slice(0, 3).join(" | ");
-    log(`Ignored ${m.bad_rows} unrecognised serial line(s)${ex ? " — first: " + ex : ""}. Accepted: t_ms,pa (SEN-01) or 5/7-column sketch CSV.`);
+    log(`Ignored ${m.bad_rows} unrecognised serial line(s)${ex ? " — first: " + ex : ""}. All raw lines are in Debugging → Raw serial; bad/boot lines never fail a run by themselves.`);
   }
   if (m.rows < 2) {
     log("No usable samples: the board must be running SEN-01 or sketch 02/03 and printing CSV rows (not just boot logs). If it is still in download mode, tap RESET and retry.");
   }
+  persistRuns();
   drawChart();
+  refreshExportState();
+}
+// Changing Data Rate recomputes the last stop's verdict from its stored trace,
+// so the shown verdict can never be stale against the field.
+function recalcLastVerdict() {
+  const stop = state.stops[state.stops.length - 1];
+  if (!stop || !Array.isArray(stop.traceRows) || stop.traceRows.length < 2) return;
+  const exp = Number($("m-expected-rate")?.value) || 0;
+  const m = computeMetrics(stop.traceRows, stop.traceBadRows ?? stop.metrics?.bad_rows ?? 0, exp);
+  const judged = judgeMeasurement(stop.test, m, stop.traceRows, stop.requestedS ?? null);
+  stop.metrics = m;
+  stop.verdict = judged.verdict;
+  stop.verdictReason = judged.reasons.join("; ");
+  stop.measured = measuredText(stop.test, m);
+  stop.qualityNotes = judged.quality;
+  if (state.metricsShownFor === stop) renderMetrics(stop);
+  log(`Data Rate changed to ${fmt(exp, 1)} Hz — verdict recomputed from the stored trace: ${stop.test} ${stop.verdict.toUpperCase()}${stop.verdictReason ? " (" + stop.verdictReason + ")" : ""}.`);
+  persistRuns();
   refreshExportState();
 }
 async function startMeasure() {
@@ -1458,6 +1703,8 @@ async function startMeasure() {
   state.measureFinished = false;
   state.measureRequestedS = durationS;
   state.measureTest = test;
+  state.measureStartWall = Date.now();
+  state.measureResetLogged = false;
   state.measuring = true;
   setMeasureState("measuring");
   $("metrics").hidden = true;
@@ -1481,10 +1728,12 @@ async function startMeasure() {
 }
 async function realMeasure(test, durationS, tubeMm, ventMm) {
   if (!("serial" in navigator)) { log("ERROR: no WebSerial — switch to Mock mode."); setMeasureState("idle"); state.measuring = false; state.measureFinished = true; return; }
-  // Shared device: release only the loader transport, keep the device row
-  // and its port for Measure. Explicit × is the full disconnect.
+  // Shared device: release the loader transport completely and make sure the
+  // port closed, keep the device row and its port for Measure. Explicit × is
+  // the full disconnect. openSerialPort below clears any stale open port, so
+  // Start does not fail with "port is already open".
   const shared = activeDevice();
-  if (shared && shared.kind === "real" && shared.loader) {
+  if (shared && shared.kind === "real" && (shared.loader || shared.transport)) {
     log("Releasing the flash/identify transport; shared device stays connected for Measure…");
     await releaseTransportKeepDevice(shared);
   }
@@ -1502,7 +1751,7 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
       try { const info = port.getInfo?.() || {}; if (info.usbVendorId) dev.portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`; } catch (_) {}
       state.devices.push(dev); setActiveDevice(dev.id);
     }
-    await port.open({ baudRate: 115200 });
+    await openSerialPort(port);
     state.measurePort = port;
     try {
       const writer = port.writable.getWriter();
@@ -1535,6 +1784,7 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
         if (buf.length > 65536) {
           state.traceBadRows++;
           if (state.measureBadExamples.length < 3) state.measureBadExamples.push("serial buffer overflow without newline");
+          recordRawLine("(serial buffer overflow without newline)", { type: "bad" });
           buf = "";
         }
         let idx;
@@ -1542,6 +1792,7 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
           const line = buf.slice(0, idx).trim();
           buf = buf.slice(idx + 1);
           const parsed = parser.parse(line);
+          recordRawLine(line, parsed);
           if (parsed.type === "comment" || parsed.type === "header") continue;
           if (parsed.type === "bad") {
             state.traceBadRows++;
@@ -1554,6 +1805,11 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
             log(parser.format === "pa"
               ? "First sample: SEN-01 t_ms,pa raw pressure (Pa) — baseline = first sample; EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02."
               : "First sample: sketch CSV (t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc…).");
+          }
+          const prev = state.trace[state.trace.length - 1];
+          if (prev && parsed.row.t_ms < prev.t_ms && !state.measureResetLogged) {
+            state.measureResetLogged = true;
+            log("Timestamp went backward during the run (board reset or millis() restart) — keeping all rows from both segments.");
           }
           state.trace.push(parsed.row);
           liveUpdate();
@@ -1568,24 +1824,37 @@ async function realMeasure(test, durationS, tubeMm, ventMm) {
       state.measureCancel = null;
       const closing = port;
       port = null;
-      if (closing) { try { await closing.close(); } catch (_) {} }
+      if (closing) {
+        const closed = await closePort(closing, null);
+        if (!closed) log("Warning: the serial port did not confirm close — press × on the device row to release it before the next Start.");
+        else log("Serial port released.");
+      }
       state.measurePort = null;
     }
     finishMeasure(test);
   } catch (e) {
     log(e?.name === "NotFoundError"
       ? "No serial port selected — measurement stopped."
-      : "ERROR measuring: " + (e?.message || e));
+      : e?.name === "InvalidStateError" && /open/i.test(e?.message || "")
+        ? "ERROR starting measurement: the serial port is already open (another toiki tab, an unfinished close, or another program). Press × on the device row to release it, then Start again. Device kept."
+        : "ERROR measuring: " + (e?.message || e));
     setMeasureState(e?.name === "NotFoundError" ? "idle" : "error — see log");
     state.measuring = false;
     state.measureFinished = true;
-    if (port) { try { await port.close(); } catch (_) {} }
+    if (port) await closePort(port, null);
     state.measurePort = null;
   }
 }
 
 // ---------------------------------------------------------------- export (schema v3)
 const HEADER_V3 = "schema,session_date,run_id,host,transport,endpoint,commit,pio,platform,unreported,stop,test_id,metric,kind,value,unit,verdict,evidence,source,bin_sha256,fw_version,hardware_build_id,result_id,components";
+// Bin SHA for export: the last completed flash if one is known (kept across a
+// page reload), else the valid .bin loaded in this tab, else marked unreported.
+function binShaForExport() {
+  if (state.lastFlash && state.lastFlash.sha256) return state.lastFlash.sha256;
+  if (state.bin && state.bin.valid !== false && state.bin.sha256) return state.bin.sha256;
+  return "";
+}
 function identity() {
   const commit = $("s-commit").value.trim();
   const pio = $("s-pio").value.trim();
@@ -1594,11 +1863,17 @@ function identity() {
   const host = state.mode === "mock" ? "mock" : ($("s-host").value.trim() || "");
   const transport = transportValue();
   const endpoint = endpointValue();
+  const binSha = binShaForExport();
+  const build = hardwareBuildId();
+  const comps = componentsExportValue();
   const unreported = [];
   if (!commit) unreported.push("commit");
   if (!pio) unreported.push("pio");
   if (!platform) unreported.push("platform");
+  if (!binSha) unreported.push("bin_sha256");
   if (!fw) unreported.push("fw_version");
+  if (!build) unreported.push("hardware_build_id");
+  if (!comps) unreported.push("components");
   if (!host) unreported.push("host");
   if (endpoint === "unreported") unreported.push("endpoint");
   return {
@@ -1613,11 +1888,11 @@ function identity() {
     platform: platform || "unreported",
     unreported: unreported.join(";"),
     unreported_fields: unreported,
-    bin_sha256: state.bin ? state.bin.sha256 : "nofile",
+    bin_sha256: binSha || "unreported",
     fw_version: fw || "unreported",
-    hardware_build_id: hardwareBuildId(),
+    hardware_build_id: build || "unreported",
     build_alias: buildAlias(),
-    components: componentsExportValue(),
+    components: comps || "unreported",
   };
 }
 function buildSessionRows() {
@@ -1641,6 +1916,9 @@ function buildSessionRows() {
     tn("trace.rate_hz", fmt(m.rate_hz, 2), "Hz");
     if (m.expected_hz) { tn("trace.expected_rate_hz", fmt(m.expected_hz, 2), "Hz"); tn("trace.rate_discrepancy_pct", fmt(m.discrepancy_pct, 2), "%"); }
     tn("trace.gaps", m.gaps, "count");
+    tn("trace.resets", m.resets ?? 0, "count");
+    tn("trace.gap_max_ms", m.gap_max_ms ?? 0, "ms");
+    push("trace.quality", "text", m.data_warning ? `${m.data_warning}${m.quality ? ` (${m.quality})` : ""}` : "ok — no data gaps or timestamp resets", "");
     tn("trace.pa_min", fmt(m.pa_min, 3), "Pa");
     tn("trace.pa_max", fmt(m.pa_max, 3), "Pa");
     tn("trace.pa_mean", fmt(m.pa_mean, 3), "Pa");
@@ -1697,11 +1975,11 @@ function validateCsv(text) {
     if (!f[6]) problems.push(`line ${i + 1}: commit missing`);
     if (!f[7]) problems.push(`line ${i + 1}: pio missing`);
     if (!f[8]) problems.push(`line ${i + 1}: platform missing`);
-    if (!f[19] || f[19] === "nofile") problems.push(`line ${i + 1}: bin_sha256 missing`);
+    if (!f[19] || f[19] === "nofile") problems.push(`line ${i + 1}: bin_sha256 missing (use unreported)`);
     if (!f[20]) problems.push(`line ${i + 1}: fw_version missing`);
-    if (!f[21]) problems.push(`line ${i + 1}: hardware_build_id missing`);
+    if (!f[21]) problems.push(`line ${i + 1}: hardware_build_id missing (use unreported)`);
     if (!f[22]) problems.push(`line ${i + 1}: result_id missing`);
-    if (!f[23] || /^[A-Z]\d+(;[A-Z]\d+)*$/.test(f[23])) problems.push(`line ${i + 1}: components missing or bare codes`);
+    if (!f[23] || (f[23] !== "unreported" && /^[A-Z]\d+(;[A-Z]\d+)*$/.test(f[23]))) problems.push(`line ${i + 1}: components missing or bare codes (use unreported)`);
     if (ids.has(f[22])) problems.push(`line ${i + 1}: duplicate result_id`);
     ids.add(f[22]);
   }
@@ -1734,13 +2012,15 @@ function sessionJson() {
     stops: state.stops.map((s) => ({
       test: s.test, version: TEST_VERSIONS[s.test], verdict: s.verdict,
       verdict_reason: s.verdictReason || "", measured: s.measured, metrics: s.metrics,
+      quality_notes: s.qualityNotes || (s.metrics?.data_warning ? [s.metrics.data_warning + (s.metrics.quality ? ` (${s.metrics.quality})` : "")] : []),
+      requested_duration_s: s.requestedS ?? null,
       trace_file: s.traceFile, tube_mm: s.tubeMm, vent_mm: s.ventMm, started_at: s.startedAt,
     })),
   }, null, 2);
 }
 function doExport(kind) {
-  if (!state.bin || state.bin.valid === false || !hardwareBuildId() || state.stops.length === 0) {
-    log("ERROR: export needs a valid .bin, a hardware build id, and at least one completed measurement.");
+  if (state.stops.length === 0) {
+    log("ERROR: export needs at least one completed measurement.");
     return;
   }
   const { text, rows } = sessionCsv();
@@ -2019,7 +2299,143 @@ async function selfTest() {
     testSel.value = "M-02"; testSel.dispatchEvent(new Event("change"));
     ok("Test select sets the starter duration: M-02 at-rest null 15 s (was 60 s), M-03 10 s; the field stays editable", starterDurOk && testChanged && m02Default === "15" && $("m-duration").value === "15", `M-02 starter ${m02Default} s, M-03 10 s`);
     updateRateHelper(50);
-    ok("rate helper shows expected and measured Hz", $("rateExpected").textContent === "80" && $("rateMeasured").textContent === "50.0", `expected ${$("rateExpected").textContent} Hz, measured ${$("rateMeasured").textContent} Hz`);
+    ok("rate helper shows expected and measured Hz", $("rateExpected").textContent === "100" && $("rateMeasured").textContent === "50.0", `expected ${$("rateExpected").textContent} Hz, measured ${$("rateMeasured").textContent} Hz`);
+    // ---- Round 9: banner, 100 Hz default, timestamp reset/gaps, raw lines, export without a bin, port handoff
+    ok("after-flash banner check accepts SEN-01 bring-up and Custom Controller",
+      detectBanner("=== Custom Controller — 02 BMP585 breath ===") === "Custom Controller" &&
+      detectBanner("ESP-ROM:esp32s3\nI (312) boot: SEN-01 bring-up v1.0\n# zero = 1013.00 hPa") === "SEN-01 bring-up" &&
+      detectBanner("some unknown text") === null && SUPPORTED_BANNERS.length === 2,
+      SUPPORTED_BANNERS.map((b) => b.name).join(", "));
+    ok("Data Rate defaults to 100 Hz (fixed SEN-01 rate) and stays editable",
+      DEFAULT_EXPECTED_RATE === 100 && $("m-expected-rate").value === "100" && $("rateExpected").textContent === "100" && !$("m-expected-rate").disabled && $("m-expected-rate").type === "number",
+      `value ${$("m-expected-rate").value}`);
+    const rows100 = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ t_ms: from + i * 10, raw_hPa: 1013.25, smoothed_hPa: 1013.25, delta_hPa: 0.005 * Math.sin(i), cc: 0, tube_mm: 150, vent_mm: 0 }));
+    const clean100 = rows100(1501);
+    const mClean = computeMetrics(clean100, 0, 100);
+    const jClean = judgeMeasurement("M-02", mClean, clean100, 15);
+    ok("100 Hz 15 s M-02 trace passes at expected 100 Hz; bad rows alone do not fail a run",
+      jClean.verdict === "pass" && Math.abs(mClean.duration_s - 15.01) < 0.02 && Math.abs(mClean.rate_hz - 100) < 0.01 && mClean.resets === 0 && mClean.gaps === 0 && judgeMeasurement("M-02", computeMetrics(clean100, 7, 100), clean100, 15).verdict === "pass",
+      `${jClean.verdict}, ${mClean.rows} rows, ${fmt(mClean.duration_s, 2)} s, ${fmt(mClean.rate_hz, 1)} Hz`);
+    const resetRows = [...rows100(750), ...rows100(750)]; // millis() restarts at 0 mid-run (board reset)
+    const mReset = computeMetrics(resetRows, 0, 100);
+    const jReset = judgeMeasurement("M-02", mReset, resetRows, 15);
+    const rReset = jReset.reasons.join("; ");
+    ok("timestamp reset keeps both segments: positive covered duration, rate 100, reset noted separately and FAIL with data-quality warning (never 'no usable samples')",
+      resetRows.length === 1500 && mReset.resets === 1 && mReset.segments === 2 && Math.abs(mReset.duration_s - 15.0) < 0.02 && Math.abs(mReset.rate_hz - 100) < 0.01 && mReset.data_warning.includes("data dropout or board reset during run; possible cable, USB or power glitch") && jReset.verdict === "fail" && /^data quality:/.test(jReset.reasons[0]) && !/no usable samples/.test(rReset) && !/no usable samples/.test(measuredText("M-02", mReset)) && jReset.quality.length === 1 && /reset .*x1/.test(mReset.quality),
+      `${jReset.verdict}: ${rReset.slice(0, 110)}`);
+    const gapRows = [...rows100(100), ...rows100(100, 2000)];
+    const mGap = computeMetrics(gapRows, 0, 100);
+    const jGap = judgeMeasurement("M-02", mGap, gapRows, 15);
+    ok("data gap inside a segment is counted (longest gap ms) and FAILs with the data-quality warning",
+      mGap.resets === 0 && mGap.gaps === 1 && mGap.gap_max_ms === 1010 && jGap.verdict === "fail" && jGap.reasons.some((r) => /^data quality:/.test(r) && /longest 1010 ms/.test(r)),
+      `gaps ${mGap.gaps}, max ${mGap.gap_max_ms} ms, ${jGap.reasons[0]}`);
+    const liveTraceBak = state.trace, liveWallBak = state.measureStartWall, liveReqBak = state.measureRequestedS;
+    state.trace = resetRows; state.measureStartWall = Date.now() - 5000; state.measureRequestedS = 15;
+    liveUpdate();
+    const liveTText = $("liveT").textContent;
+    state.trace = liveTraceBak; state.measureStartWall = liveWallBak; state.measureRequestedS = liveReqBak;
+    liveUpdate();
+    ok("elapsed timer never goes negative after a timestamp reset (wall clock, clamped 0..duration)",
+      parseFloat(liveTText) >= 4.8 && parseFloat(liveTText) <= 5.2 && !/-/.test(liveTText), liveTText);
+    // Changing Data Rate recomputes the last verdict from the stored trace (no stale verdict).
+    const staleTrace = rows100(1501);
+    rateBak: {
+      const rateEl = $("m-expected-rate");
+      const rateBakVal = rateEl.value;
+      const stopsBak = state.stops.length;
+      const mStale = computeMetrics(staleTrace, 0, 200);
+      const jStale = judgeMeasurement("M-02", mStale, staleTrace, 15);
+      state.stops.push({ test: "M-02", verdict: jStale.verdict, verdictReason: jStale.reasons.join("; "), measured: measuredText("M-02", mStale), metrics: mStale, traceFile: "rate-test.csv", traceRows: staleTrace, startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0, requestedS: 15, traceBadRows: 0 });
+      liveshownBak: {
+        const shownBak = state.metricsShownFor; state.metricsShownFor = state.stops[state.stops.length - 1];
+        const before = state.stops[state.stops.length - 1].verdict;
+        rateEl.value = "100"; rateEl.dispatchEvent(new Event("input"));
+        const after100 = state.stops[state.stops.length - 1].verdict === "pass" && state.stops[state.stops.length - 1].verdictReason === "" && $("mVerdict").textContent === "PASS";
+        rateEl.value = "200"; rateEl.dispatchEvent(new Event("input"));
+        const back200 = state.stops[state.stops.length - 1].verdict === "fail" && /^rate:/.test(state.stops[state.stops.length - 1].verdictReason) && $("mVerdict").textContent === "FAIL";
+        ok("changing Data Rate recomputes the last verdict from the stored trace (200 fails, 100 passes at 100 Hz, back to 200 fails)", before === "fail" && after100 && back200, `${before} → ${after100} → ${back200}`);
+        state.stops.splice(stopsBak);
+        state.metricsShownFor = shownBak;
+        state.trace = staleTrace; state.measureRequestedS = 15; renderMetrics(state.stops[stopsBak - 1] || state.stops[state.stops.length - 1]);
+        rateEl.value = rateBakVal; updateRateHelper();
+      }
+    }
+    // Raw serial view: boot, # diagnostics, bad lines and valid rows, all kept.
+    const rawBak = state.rawLines, rawDropBak = state.rawDropped, logBak = state.logText, showBak = state.showRaw;
+    state.rawLines = []; state.rawDropped = 0;
+    recordRawLine("ESP-ROM:esp32s3-20210327");
+    recordRawLine("# no sample for 2 s");
+    recordRawLine("254");
+    recordRawLine("100,1,2,3,4,5");
+    recordRawLine("0,101325.00");
+    const rawKinds = state.rawLines.map((l) => l.kind).join(",");
+    $("rawToggleBtn").click();
+    const rawShown = state.showRaw && $("rawToggleBtn").getAttribute("aria-pressed") === "true" && ["ESP-ROM:esp32s3-20210327", "# no sample for 2 s", "254", "100,1,2,3,4,5", "0,101325.00"].every((s) => $("log").textContent.includes(s)) && /Raw serial lines: 5/.test($("log").textContent) && /\[diag\] # no sample for 2 s/.test($("log").textContent);
+    $("rawToggleBtn").click();
+    const rawHidden = !state.showRaw && $("log").textContent === state.logText;
+    state.rawLines = rawBak; state.rawDropped = rawDropBak; state.showRaw = showBak; state.logText = logBak; renderLog();
+    ok("Raw serial toggle shows boot, # diagnostic and bad lines plus rows (not just the first 3 bad lines), and toggles back to the page log",
+      rawKinds === "boot,diag,bad,bad,row" && rawShown && rawHidden, `kinds ${rawKinds}, shown ${rawShown}, back ${rawHidden}`);
+    // Port handoff / Stop state with a fake WebSerial port.
+    class FakePort {
+      constructor() { this.readable = null; this.writable = null; this.opens = 0; this.closes = 0; this.failNext = false; }
+      async open() {
+        if (this.failNext) { this.failNext = false; const e = new Error("The port is already open."); e.name = "InvalidStateError"; throw e; }
+        if (this.readable || this.writable) { const e = new Error("The port is already open."); e.name = "InvalidStateError"; throw e; }
+        this.opens++; this.readable = { locked: false }; this.writable = { locked: false };
+      }
+      async close() { this.closes++; this.readable = null; this.writable = null; }
+    }
+    const fp = new FakePort();
+    fp.readable = { locked: false }; fp.writable = { locked: false }; // stale open port left by a loader release / Stop
+    const fpOpen1 = await openSerialPort(fp);
+    const fpOk1 = fpOpen1 && isPortOpen(fp) && fp.opens === 1;
+    const fpClosed1 = await closePort(fp, null);
+    const fpOk2 = fpClosed1 && !isPortOpen(fp);
+    fp.failNext = true;
+    const fpOpen2 = await openSerialPort(fp);
+    const fpOk3 = fpOpen2 && isPortOpen(fp) && fp.opens === 2 && !fp.failNext;
+    const fpClosed2 = await closePort(fp, null);
+    const fpOpen3 = await openSerialPort(fp);
+    const fpOk4 = fpClosed2 && fpOpen3 && isPortOpen(fp) && fp.opens === 3;
+    await closePort(fp, null);
+    ok("port handoff: a stale open port is closed before open, Stop close releases it, the next Start opens cleanly, and 'already open' is retried",
+      fpOk1 && fpOk2 && fpOk3 && fpOk4 && !isPortOpen(fp), `opens ${fp.opens}, closes ${fp.closes}`);
+    // Export after reload without a .bin or build id: partial/failed run stays exportable, missing metadata marked.
+    const runsBak = localStorage.getItem("toiki-runs"), lastFlashBak = localStorage.getItem("toiki-last-flash");
+    const svBin = state.bin, svLast = state.lastFlash, svIds = selectedComponentIds(), svCommit = $("s-commit").value, svPio = $("s-pio").value, svPlat = $("s-platform").value, svHost = $("s-host").value;
+    const stopsBakR9 = state.stops.length;
+    state.lastFlash = { name: "firmware-abc1234-merged.bin", sha256: "a".repeat(64), at: "" };
+    state.bin = null;
+    refreshExportState();
+    const carrySha = identity().bin_sha256 === "a".repeat(64) && !identity().unreported_fields.includes("bin_sha256");
+    state.lastFlash = null; state.bin = null; setSelectedComponents([]); refreshBuildPreview();
+    $("s-commit").value = ""; $("s-pio").value = ""; $("s-platform").value = ""; $("s-host").value = "";
+    const partialStop = { test: "M-02", verdict: jReset.verdict, verdictReason: jReset.reasons.join("; "), measured: measuredText("M-02", mReset), metrics: mReset, traceFile: traceFileNameFor("M-02"), traceRows: resetRows, startedAt: new Date().toISOString(), tubeMm: 150, ventMm: 0, requestedS: 15, traceBadRows: 0, qualityNotes: jReset.quality };
+    state.stops.push(partialStop); state.metricsShownFor = partialStop; renderMetrics(partialStop);
+    refreshExportState();
+    const expEnabled = !actionDisabled($("dlCsvBtn")) && !actionDisabled($("dlTraceBtn")) && !actionDisabled($("dlJsonBtn")) && !actionDisabled($("copyCsvBtn")) && !actionDisabled($("exportMenuBtn"));
+    const partId = identity();
+    const partCsv = sessionCsv();
+    const partProblems = validateCsv(partCsv.text);
+    const partStopId = String(stopsBakR9);
+    const partRow = (metric) => partCsv.rows.find((r) => r.stop === partStopId && r.metric === metric);
+    const partOk = expEnabled && carrySha && partProblems.length === 0 && partId.bin_sha256 === "unreported" && partId.hardware_build_id === "unreported" && partId.components === "unreported" && ["bin_sha256", "hardware_build_id", "components"].every((f) => partId.unreported_fields.includes(f)) && partCsv.rows.every((r) => r.bin_sha256 === "unreported" && r.hardware_build_id === "unreported" && r.components === "unreported") && partRow("stop.verdict")?.value === "fail" && /data dropout or board reset/.test(partRow("trace.quality")?.value || "") && partRow("trace.resets")?.value === "1" && traceCsv(partialStop).split("\n").length - 2 === resetRows.length;
+    const partJson = JSON.parse(sessionJson());
+    const partJsonOk = partJson.stops[partJson.stops.length - 1].quality_notes.some((q) => /data dropout or board reset/.test(q)) && partJson.stops[partJson.stops.length - 1].verdict === "fail" && partJson.session.bin_sha256 === "unreported";
+    persistRuns();
+    state.stops = []; state.metricsShownFor = null;
+    restoreRuns(); // same as a page reload without a .bin
+    refreshExportState();
+    const reloadOk = state.stops.length === stopsBakR9 + 1 && !actionDisabled($("dlCsvBtn")) && !actionDisabled($("dlTraceBtn")) && !actionDisabled($("dlJsonBtn")) && !actionDisabled($("copyCsvBtn")) && state.stops[state.stops.length - 1].verdict === "fail" && validateCsv(sessionCsv().text).length === 0;
+    ok("partial/failed run stays exportable with no .bin and no build id (reload included): bin SHA carried from last flash or marked unreported, schema v3 valid, dropout noted and failing",
+      partOk && partJsonOk && reloadOk, `enabled ${expEnabled}, carrySha ${carrySha}, problems ${partProblems.length}, reload ${reloadOk}`);
+    state.stops.splice(stopsBakR9); state.metricsShownFor = null;
+    state.bin = svBin; state.lastFlash = svLast; setSelectedComponents(svIds); refreshBuildPreview();
+    $("s-commit").value = svCommit; $("s-pio").value = svPio; $("s-platform").value = svPlat; $("s-host").value = svHost;
+    try { if (runsBak === null) localStorage.removeItem("toiki-runs"); else localStorage.setItem("toiki-runs", runsBak); } catch (_) {}
+    try { if (lastFlashBak === null) localStorage.removeItem("toiki-last-flash"); else localStorage.setItem("toiki-last-flash", lastFlashBak); } catch (_) {}
+    refreshExportState();
     const modeBefore = state.mode;
     $("mockBtn").click();
     const mockToggled = state.mode !== modeBefore && $("mockBtn").getAttribute("aria-pressed") === (state.mode === "mock" ? "true" : "false");
@@ -2243,6 +2659,8 @@ function init() {
   $("s-port").value = "";
   renderBuildPicker();
   try { restoreSession(JSON.parse(localStorage.getItem("toiki-session") || "{}")); } catch (_) {}
+  restoreLastFlash();
+  restoreRuns();
   syncTransportUi();
   computeSessionId();
   checkBrowser();
@@ -2263,7 +2681,9 @@ function init() {
   $("mockBtn").addEventListener("click", () => {
     applyMode(state.mode === "mock" ? "serial" : "mock");
   });
-  $("m-expected-rate")?.addEventListener("input", () => updateRateHelper());
+  const onRateChange = () => { updateRateHelper(); recalcLastVerdict(); };
+  $("m-expected-rate")?.addEventListener("input", onRateChange);
+  $("m-expected-rate")?.addEventListener("change", onRateChange);
   ["s-date", "s-host", "s-port", "s-commit", "s-pio", "s-platform", "s-build-custom", "s-note", "s-endpoint"].forEach((id) =>
     $(id).addEventListener("input", () => { computeSessionId(); refreshBuildPreview(); refreshExportState(); persistSession(); }));
   $("s-transport").addEventListener("change", () => {
@@ -2336,7 +2756,15 @@ function init() {
   $("dlJsonBtn").addEventListener("click", () => { if (actionDisabled($("dlJsonBtn"))) return; doExport("json"); });
   $("copyCsvBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); if (actionDisabled($("copyCsvBtn"))) return; doExport("copy"); });
   $("copyLogBtn")?.addEventListener("click", async (e) => { e.preventDefault(); e.stopPropagation(); try { await navigator.clipboard.writeText($("log").textContent); log("Log copied to clipboard."); } catch (_) { log("Copy failed — select log text manually."); } });
-  $("clearLogBtn").addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); $("log").textContent = ""; });
+  $("clearLogBtn").addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (state.showRaw) { state.rawLines = []; state.rawDropped = 0; renderRawView(); }
+    else { state.logText = ""; $("log").textContent = ""; }
+  });
+  $("rawToggleBtn")?.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    setRawView(!state.showRaw);
+  });
   $("copyNoteBtn")?.addEventListener("click", async (e) => { e.preventDefault(); e.stopPropagation(); try { await navigator.clipboard.writeText($("s-note").value); log("Session note copied to clipboard."); } catch (_) { log("Copy failed — select the note text manually."); } });
   $("clearNoteBtn")?.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); $("s-note").value = ""; persistSession(); });
 

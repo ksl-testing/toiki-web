@@ -222,7 +222,7 @@
     <div class="panel-body group group-data">
       <div class="group-grid data-grid" id="dataGrid">
       <details class="panel area-monitor" id="measure" open>
-        <summary><span class="panel-title help-label" data-help="M-02 at-rest null + M-03 gentle breath.">Monitor</span><button class="help panel-help" id="measureNotesHelp" type="button" aria-label="Monitor notes and accepted serial formats" data-help="Re-zero runs automatically at the start (also Boot button, or z over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release. Accepted serial CSV: SEN-01 t_ms,pa (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments and boot logs are ignored. No usable rows, or a run shorter than the selected protocol duration, is a fail — never a pass on an empty trace. The serial read times out and closes the port at the end of the duration.">?</button></summary>
+        <summary><span class="panel-title help-label" data-help="M-02 at-rest null + M-03 gentle breath.">Monitor</span><button class="help panel-help" id="measureNotesHelp" type="button" aria-label="Monitor notes and accepted serial formats" data-help="Re-zero runs automatically at the start (also Boot button, or z over serial). Deadband 0.20 hPa, span 37 hPa are starting guesses until Milestone 1 measures the real range. M-02 passes at rest peak-to-peak ≤ 0.11 hPa (0.3% of the 37 hPa span). M-03 passes at peak delta ≥ 1 hPa, CC max ≥ 10, and return to &lt;10% of peak after release. Accepted serial CSV: SEN-01 t_ms,pa (2 columns, absolute Pa — baseline = first sample, EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02), sketch 03 (5 columns) or sketch 02 (7 columns). Comments, boot logs and bad lines are ignored and never fail a run by themselves; all raw serial lines are in Debugging → Raw serial. If row timestamps jump backward (board reset, millis() restart) or rows have gaps, all rows are kept, the run FAILs and a data-quality warning is shown. No usable rows, or a run shorter than the selected protocol duration, is a fail — never a pass on an empty trace. The serial read times out and releases the port at the end of the duration.">?</button></summary>
         <div class="panel-body">
           <div class="monitor-fields">
             <label class="field test-field"><span>Test</span>
@@ -234,9 +234,9 @@
             <label class="field"><span>Duration (s)</span><input id="m-duration" type="number" min="2" max="300" value="15"></label>
             <label class="field"><span>Tube (mm)</span><input id="m-tube" type="number" min="0" value="150"></label>
             <label class="field"><span class="help-label" data-help="Bleed/vent setting recorded for this run. 0 = sealed. Record the valve opening in the units your rig uses; printed-slot dimensions vary by variant.">Vent</span><input id="m-vent" type="number" min="0" value="0"></label>
-            <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Actual rate is measured from row timestamps; a gap over 10% is flagged so a misconfigured sensor rate cannot hide.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="80"></label>
+            <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Default 100 Hz for the fixed SEN-01 firmware (about 100.0 Hz); editable. Actual rate is measured from row timestamps; a difference over 10% fails the run. Changing this field recomputes the last verdict from its stored trace; rerun for a fresh measurement.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="100"></label>
           </div>
-          <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">80</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
+          <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">100</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
           <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
           <div class="measure-controls">
             <div class="actions measure-actions">
@@ -261,6 +261,7 @@
             <div><dt>Rate / gaps</dt><dd id="mRate">—</dd></div>
             <div><dt>Expected vs actual rate</dt><dd id="mRateCheck">—</dd></div>
             <div class="wide" id="mVerdictReasonRow" hidden><dt>Verdict reason</dt><dd id="mVerdictReason">—</dd></div>
+            <div class="wide" id="mQualityRow" hidden><dt>Data quality</dt><dd id="mQuality">—</dd></div>
           </dl>
         </div>
       </details>
@@ -317,6 +318,7 @@
             <div class="panel-tools output-tools">
               <button id="copyLogBtn" class="btn btn-small" type="button" aria-label="Copy log" data-help="Copy the full Debugging log text to the clipboard."><svg class="copy-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><rect x="4.5" y="4.5" width="8.5" height="10" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3 11.5V2.8c0-.7.6-1.3 1.3-1.3H10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span class="btn-label">Copy</span></button>
               <button id="clearLogBtn" class="btn btn-small btn-danger-ghost" type="button" aria-label="Clear log">Clear</button>
+              <button id="rawToggleBtn" class="btn btn-small" type="button" aria-pressed="false" aria-label="Toggle raw serial lines" data-help="Toggle the log box between the page log and the raw serial lines captured from the board: boot lines, # diagnostic lines, bad lines and valid rows (all lines, not just the first three bad ones).">Raw serial</button>
             </div>
           </div>
         </div>
