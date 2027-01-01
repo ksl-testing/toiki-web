@@ -372,6 +372,36 @@ answers `hello`, FW-08).
   fits with six parts; selftest caps at 48 px), >3 bubbles, 900 px Test select
   option clipping.
 
+## Round 9 — hardware-test bug fixes: port handoff, raw serial, banner, 100 Hz default, reset/gap quality, export without a bin (2026-12-29, round 9)
+
+- **Port handoff.** `closePort()` confirms close with retries after esptool
+  `Transport.disconnect`; `openSerialPort()` closes a stale open port and
+  retries on `InvalidStateError`; the loader transport is released before the
+  banner read; Stop releases the port and logs it; a failed open keeps the
+  device row and tells the user to press ×. Tested with a fake port only.
+- **Raw serial.** All serial lines (boot, `#` diagnostics, bad, header, rows;
+  cap 6000) are captured and shown by the new `Raw serial` toggle in the
+  Debugging tool row; bad/boot lines never fail a run. Valid-row parsing is
+  unchanged.
+- **Banner check.** Accepts `Custom Controller` and `SEN-01 bring-up`.
+- **Data Rate.** Default 100 Hz (fixed SEN-01), editable; changing it
+  recomputes the last verdict from the stored trace so no stale verdict stays.
+- **Timestamp reset / gaps.** Rows are split into segments at backward
+  timestamp jumps and all are kept; covered duration is the sum of segments
+  (never negative); gaps >2x median dt are counted with `gap_max_ms`; elapsed is
+  wall-clock clamped to the duration. A reset or gap adds the data-quality
+  warning to the verdict reasons (FAIL, no auto-pass) and to the new Data
+  quality row / `trace.quality`; rows present never shows "no usable samples".
+  Rate >10% and short duration stay FAIL as before.
+- **Export.** Requires only a completed measurement. `bin_sha256` from the last
+  flash (`toiki-last-flash`) or the loaded valid `.bin`, else `unreported`;
+  `hardware_build_id`/`components` may be `unreported`; schema v3/24 columns
+  unchanged. Stops (with traces, last 12) persist in `toiki-runs` and are
+  restored on reload. Failed/partial runs stay exportable with their warning.
+- **Selftest and evidence.** 103 → 113 checks, 113 PASS / 0 FAIL local at
+  900/1240/760/390; mock flow at 900/390 verified export after reload with no
+  `.bin`. Round 9 entry in `docs/ui-iterations.md`. Unverified on real hardware.
+
 ## Future roadmap — low priority, unvetted/unscoped
 
 ### Switchable USB modes (serial only / + MIDI / + HID / all three) — scoping, UNVERIFIED (2026-12-27)

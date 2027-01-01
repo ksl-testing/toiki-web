@@ -2293,3 +2293,76 @@ the 151 px select at 900 px).
 - Background: the temporary headless Chromium and its libraries stay under
   `/tmp/pw` (outside the repo); no project files or dependencies were added.
   The local Python server used for local checks is stopped after the pass.
+
+## Round 9 — hardware-test bug fixes on the alt branch (2026-12-29, round 9)
+
+Follow-up after Kai tested the alt preview on a real Feather ESP32-S3 TFT + BMP585
+(SEN-01 fixed firmware, ~100 Hz). Visual design unchanged; no firmware changes.
+
+1. **Flash/Identify to Measure handoff.** `closePort()` now confirms the port
+   really closed (esptool `Transport.disconnect` first, then up to 3 close
+   attempts until `readable`/`writable` are empty) and `openSerialPort()` closes
+   a stale open port and retries up to 3 times on `InvalidStateError`. After a
+   flash, `releaseTransportKeepDevice()` runs before and after the banner read so
+   esptool's transport is gone before the banner port opens. Stop and the
+   duration timeout release the reader, wait for the lock, close the port and log
+   "Serial port released."; on a failed open the device row is kept and the log
+   says to press × to release it. `verifyAfterFlash()` and `realMeasure()` both
+   use these helpers. Tested with a fake WebSerial port in the selftest; not on
+   real hardware. Open: on Windows a close/reopen after Select may still pulse
+   DTR/RTS on some drivers; the clean path is × then Start.
+2. **Raw serial view.** Every serial line is captured (`recordRawLine`, cap 6000)
+   with a kind (boot / diag / bad / header / row) during the after-flash banner
+   read and during Measure. New `Raw serial` toggle button in the Debugging tool
+   row shows them all in the log box, plus a `+N older dropped` count; toggling
+   back restores the page log. Bad lines are still counted and the first three
+   are logged; valid-row parsing is unchanged; bad/boot lines never fail a run.
+3. **After-flash banner.** `SUPPORTED_BANNERS` = `Custom Controller`,
+   `SEN-01 bring-up`; `detectBanner()` accepts either, the advisory text lists
+   both, and the Device verify cell shows the banner name.
+4. **Expected Data Rate.** `DEFAULT_EXPECTED_RATE = 100` (fixed SEN-01 rate),
+   editable, helper shows 100. Changing the field calls `recalcLastVerdict()`:
+   the last stop's metrics, verdict, reason and measured text are recomputed
+   from its stored trace, the result panel updates and the log says the verdict
+   was recomputed (rerun for a fresh measurement). No stale verdict remains.
+5. **Timestamp reset / gap / elapsed.** `traceTiming()` splits rows into
+   segments at every backward timestamp jump, keeps every row, sums covered span
+   per segment (never negative), counts resets and forward gaps (>2x median dt,
+   `gap_max_ms`). The elapsed timer is wall-clock run time clamped to the
+   duration (never negative). `computeMetrics()` carries `resets`, `segments`,
+   `gap_max_ms`, `data_warning`, `quality`. A reset or gap is shown in the new
+   Data quality row and added to the verdict reason
+   (`data quality: data dropout or board reset during run; possible cable, USB
+   or power glitch (...)`), so the run FAILs and is never auto-passed; with rows
+   present the message is never "no usable samples". Rate >10% and short
+   duration still FAIL as before; bad rows still ignored.
+6. **Export lockout removed.** Export needs only one completed stop. `identity()`
+   takes `bin_sha256` from the last completed flash (`toiki-last-flash`), else the
+   valid `.bin` loaded in this tab, else `unreported`; `hardware_build_id` and
+   `components` become `unreported` when unknown and are listed in
+   `unreported_fields`/the unreported column. `validateCsv()` accepts
+   `unreported` for those three columns (schema v3, 24 columns unchanged).
+   Completed stops (with trace rows, last 12) persist in `localStorage`
+   `toiki-runs` and `restoreRuns()` restores them on load, so a reload without a
+   `.bin` still shows the run, the result panel and enabled export buttons.
+   Trace CSV, session CSV, JSON and Copy all include failed/partial runs;
+   `trace.quality`, `trace.resets`, `trace.gap_max_ms` rows and JSON
+   `quality_notes`/`requested_duration_s` carry the warning; `sessionJson`
+   keeps schema 3.
+7. **Verdict vs data quality.** Graded verdict (PASS/FAIL + reasons) stays in
+   the Verdict row and `stop.verdict`; the dropout note has its own Data quality
+   row and `trace.quality` row, and also fails the run.
+
+Selftest 103 → 113 checks: 113 PASS / 0 FAIL in local headless Chromium at
+900x900, 1240x900, 760x900 and 390x844. New checks: SEN-01 banner accepted;
+100 Hz default and editable; rate-change recompute (200 fails, 100 passes at
+100 Hz, back to 200 fails); timestamp reset keeps both segments, covered 15.0 s,
+rate 100, FAIL with data-quality warning, never "no usable samples"; gap count
+and longest gap; elapsed never negative; raw toggle shows boot/diag/bad/rows
+and toggles back; stale open port closed before open, Stop close, retry on
+"already open"; partial/failed run exportable with no .bin and no build id
+(bin SHA carried or unreported, schema valid, dropout noted, reload restore).
+Mock flow at 900 and 390: 0 dialogs, 0 errors, flash banner seen, export after
+reload enabled with no .bin, bin SHA carried, JSON schema 3. Local files in
+`/tmp/pw` only. Unverified: real hardware port handoff, real SEN-01 stream,
+touch, Firefox/Safari.
