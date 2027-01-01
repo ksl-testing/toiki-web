@@ -3,6 +3,13 @@
 // No backend, no account, no CDN. Mock transport is required (WEB-TOOL.md §4) so the
 // whole flow works with no hardware. Real paths are written against esptool-js 0.7.1
 // (vendored) and the sketch-02 serial CSV format; they are untested on hardware.
+//
+// Port selection, getPorts() discovery and the navigator.serial connect/disconnect
+// event pattern are adapted from GoogleChromeLabs/serial-terminal
+// (https://github.com/GoogleChromeLabs/serial-terminal, Copyright 2019 Google LLC,
+// Apache License 2.0). This file is a rewrite for one selected Feather device with a
+// port state machine and auto-reconnect during a measurement; the upstream project
+// is a multi-port terminal demo. No upstream file is copied verbatim.
 import { ESPLoader, Transport } from "./vendor/esptool-js/bundle.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +28,10 @@ const SUPPORTED_BANNERS = [
   { name: "SEN-01 bring-up", re: /SEN-01\s+bring-up/i },
 ];
 const RAW_LINE_CAP = 6000;
+const ESP_USB_VID = 0x303a;
+const ESP_USB_PID = 0x1001;
+const PORT_STATES = ["disconnected", "identified", "flashing", "measuring", "lost", "reconnecting", "stopped"];
+const RECONNECT_BACKOFF_MS = [250, 500, 800, 1200, 1600, 2000];
 const TRANSPORTS = ["USB serial", "BLE MIDI", "Wi-Fi LAN RTP", "Mock"];
 const ENDPOINT_META = {
   "USB serial": { placeholder: "/dev/cu.usbmodem", help: "Endpoint for USB serial, for example /dev/cu.usbmodem… or USB 303a:1001. If left empty, the Port field is used; if that is also empty, endpoint is recorded as unreported." },
@@ -80,6 +91,7 @@ const state = {
   measuring: false,
   measureTimer: null,
   measureTimeout: null,
+  measureClock: null,
   measureFinished: false,
   measureRequestedS: 0,
   measureTest: null,
@@ -96,6 +108,23 @@ const state = {
   metricsShownFor: null,
   stops: [], // completed stops: { test, verdict, measured, metrics, traceFile, startedAt }
   exportedOnce: false,
+  // Pass 11: one owner at a time on the serial port and one selected device.
+  portOwner: null, // null | connect | flash | backup | measure
+  portState: "disconnected", // disconnected | identified | flashing | measuring | lost | reconnecting | stopped
+  portIo: 0, // active open/close operations (serialized)
+  portIoLabel: "",
+  autoReconnect: true,
+  link: { state: "idle", attempts: 0, needPick: false }, // idle | connected | reconnected | lost | reconnecting
+  measureLinkLostCount: 0,
+  measureReconnectCount: 0,
+  measureLinkLostMs: 0,
+  measureLostAt: 0,
+  measureStopRequested: false,
+  measureDone: null,
+  measureDoneResolve: null,
+  measureOnSerialConnect: null,
+  measureOnSerialDisconnect: null,
+  grantedPortsProvider: null, // test hook only; null uses navigator.serial.getPorts()
 };
 
 // ---------------------------------------------------------------- utils
@@ -553,6 +582,10 @@ function updateConnectControl() {
     : "Hold BOOT, tap RESET, release BOOT to put the Feather in download mode, then click Select and pick its USB serial port. Use × on a connected device row to release its port.";
 }
 function applyMode(mode, { logIt = true } = {}) {
+  if (state.measuring && (mode === "mock" ? "mock" : "serial") !== state.mode) {
+    log("Busy: stop the measurement before switching between Real and Mock.");
+    return;
+  }
   state.mode = mode === "mock" ? "mock" : "serial";
   const mb = $("mockBtn");
   if (mb) { mb.setAttribute("aria-pressed", state.mode === "mock" ? "true" : "false"); mb.classList.toggle("is-active", state.mode === "mock"); }
@@ -676,17 +709,18 @@ async function setBin(file) {
 // ---------------------------------------------------------------- flash
 function refreshFlashControls() {
   const status = state.flash.status || "idle";
-  const busy = status !== "idle";
+  const busy = status !== "idle" || state.measuring || (!!state.portOwner && state.portOwner !== "flash" && state.portOwner !== "backup");
   const dev = activeDevice();
   const ready = state.mode === "mock" || !!(dev && dev.kind === "real" && dev.identified && dev.loader);
   setActionDisabled($("flashBtn"), busy || !state.bin || state.bin.valid === false || !ready);
   setActionDisabled($("backupBtn"), busy || !ready);
   const cancelBtn = $("cancelFlashBtn"); cancelBtn.disabled = status !== "flashing" || state.flash.op !== "flash"; cancelBtn.hidden = cancelBtn.disabled;
-  $("connectBtn").disabled = status === "flashing" || status === "connecting";
-  const mb = $("mockBtn"); if (mb) mb.disabled = status === "flashing";
-  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing"; });
+  $("connectBtn").disabled = status === "flashing" || status === "connecting" || state.measuring;
+  const mb = $("mockBtn"); if (mb) mb.disabled = status === "flashing" || state.measuring;
+  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = status === "flashing" || state.measuring; });
   updateTargetLine();
   updateActionHelpers();
+  renderLinkStatus();
 }
 function updateTargetLine() {
   const el = $("flashTarget");
@@ -773,7 +807,7 @@ function renderDevices() {
     radio.type = "radio";
     radio.name = "activeDevice";
     radio.checked = d.id === state.activeDeviceId;
-    radio.setAttribute("aria-label", "Use " + d.chip + " for flash and backup");
+    radio.setAttribute("aria-label", "Use " + d.chip + " for flash, backup and measurement");
     radio.addEventListener("change", () => { if (radio.checked) setActiveDevice(d.id); });
     tdUse.appendChild(radio);
     const tdDev = document.createElement("td");
@@ -797,7 +831,7 @@ function renderDevices() {
     tr.append(tdUse, tdDev, mk(d.portLabel || "—", "", "Port"), mk(d.mac || "—", "mono", "Chip MAC"), mk(d.verify || "No flash yet", "", "Flash check"), tdAct);
     tbody.appendChild(tr);
   }
-  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = state.flash.status === "flashing"; });
+  document.querySelectorAll(".x-btn, input[name='activeDevice']").forEach((el) => { el.disabled = state.flash.status === "flashing" || state.measuring; });
 }
 function syncActiveDevice() {
   const d = activeDevice();
@@ -809,12 +843,13 @@ function syncActiveDevice() {
 function setActiveDevice(id) {
   state.activeDeviceId = state.devices.some((d) => d.id === id) ? id : null;
   syncActiveDevice();
+  persistDevice();
 }
 function updateDevice(id, patch) {
   const d = state.devices.find((x) => x.id === id);
   if (!d) return;
   Object.assign(d, patch);
-  if (d.id === state.activeDeviceId) state.device = deviceSnapshot(d);
+  if (d.id === state.activeDeviceId) { state.device = deviceSnapshot(d); if (d.kind === "real") persistDevice(); }
   renderDevices();
   refreshFlashControls();
 }
@@ -824,12 +859,193 @@ function isPortOpen(port) {
 function portUsbInfo(port) {
   try { return port?.getInfo?.() || {}; } catch (_) { return {}; }
 }
+function hex4(n) { return Number(n || 0).toString(16).padStart(4, "0"); }
+function portLabelFor(port) {
+  const info = portUsbInfo(port);
+  return info.usbVendorId ? `USB ${hex4(info.usbVendorId)}:${hex4(info.usbProductId)}` : "USB serial";
+}
 // Only Espressif USB-JTAG (VID 0x303a, PID 0x1001) drives EN/GPIO0 from RTS/DTR.
 // Leaving RTS/DTR asserted while Windows closes the port can reset the board
 // into the ROM bootloader.
 function isEspressifJtagPort(port) {
   const info = portUsbInfo(port);
-  return info.usbVendorId === 0x303a && info.usbProductId === 0x1001;
+  return info.usbVendorId === ESP_USB_VID && info.usbProductId === ESP_USB_PID;
+}
+// ---------------------------------------------------------------- port state machine, lock, device identity
+async function grantedPorts() {
+  if (typeof state.grantedPortsProvider === "function") return await state.grantedPortsProvider();
+  if (!("serial" in navigator) || typeof navigator.serial.getPorts !== "function") return [];
+  try { return await navigator.serial.getPorts(); } catch (_) { return []; }
+}
+function portMatchesDevice(port, dev) {
+  if (!port || !dev) return false;
+  if (dev.port && port === dev.port) return true;
+  const info = portUsbInfo(port);
+  if (dev.usb && dev.usb.vendorId) return info.usbVendorId === dev.usb.vendorId && info.usbProductId === dev.usb.productId;
+  return isFeatherPort(port);
+}
+function isFeatherPort(port) {
+  const info = portUsbInfo(port);
+  return info.usbVendorId === ESP_USB_VID && info.usbProductId === ESP_USB_PID;
+}
+// Re-open a port the browser already granted to this origin. Never prompts:
+// the first pick stays manual.
+async function findGrantedPortForDevice(dev) {
+  const ports = await grantedPorts();
+  if (dev?.port && ports.includes(dev.port)) return dev.port;
+  const matches = ports.filter((p) => portMatchesDevice(p, dev));
+  if (matches.length) return matches[0];
+  return null;
+}
+function updateDeviceIdentityFromPort(dev, port) {
+  const info = portUsbInfo(port);
+  if (info.usbVendorId) {
+    dev.usb = { vendorId: info.usbVendorId, productId: info.usbProductId ?? 0 };
+    dev.portLabel = `USB ${hex4(info.usbVendorId)}:${hex4(info.usbProductId || 0)}`;
+  }
+}
+// Persist the selected real device identity so a reload or Flash/Measure switch
+// keeps the same row, chip/MAC and port label. The port itself is re-acquired
+// from the browser's granted ports (getPorts) without a new pick.
+function persistDevice() {
+  const d = activeDevice();
+  try {
+    if (!d || d.kind !== "real") return;
+    const info = portUsbInfo(d.port);
+    const usb = info.usbVendorId ? { vendorId: info.usbVendorId, productId: info.usbProductId ?? 0 } : (d.usb || null);
+    localStorage.setItem("toiki-device", JSON.stringify({
+      chip: d.chip || "ESP32-S3", mac: d.mac || "—", features: d.features || "—",
+      fwVersion: d.fwVersion || "unreported", verify: d.verify || "No flash yet",
+      portLabel: d.portLabel || "USB serial", usb,
+    }));
+  } catch (_) {}
+}
+function restoreDevice() {
+  if (state.mode === "mock" || state.devices.some((d) => d.kind === "real")) return;
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem("toiki-device") || "null"); } catch (_) {}
+  if (!o || typeof o !== "object" || !o.chip) return;
+  const dev = {
+    id: "saved-" + (o.mac && o.mac !== "—" ? o.mac : "device"), kind: "real",
+    chip: o.chip, mac: o.mac || "—", features: o.features || "—",
+    fwVersion: o.fwVersion || "unreported", verify: o.verify || "No flash yet",
+    portLabel: o.portLabel || "USB serial", usb: o.usb || null,
+    port: null, transport: null, loader: null, identified: false, needsIdentify: true,
+  };
+  state.devices.push(dev);
+  state.activeDeviceId = dev.id;
+  syncActiveDevice();
+  log(`Restored the selected device from the last session: ${dev.chip}${dev.mac && dev.mac !== "—" ? " · MAC " + dev.mac : ""} · ${dev.portLabel}. Start measurement reuses its granted port; press Select to re-identify for flash/backup.`);
+}
+// Serialized port I/O: every open/close runs one at a time through this queue,
+// so two operations can never open, close, read or write the same port at once.
+let serialQueue = Promise.resolve();
+function serialLocked(label, fn) {
+  const run = serialQueue.then(async () => {
+    state.portIo++;
+    state.portIoLabel = label;
+    renderLinkStatus();
+    try { return await fn(); }
+    finally {
+      state.portIo = Math.max(0, state.portIo - 1);
+      if (!state.portIo) state.portIoLabel = "";
+      renderLinkStatus();
+    }
+  });
+  serialQueue = run.catch(() => {});
+  return run;
+}
+const PORT_OWNER_LABEL = { connect: "connecting/identifying", flash: "flashing", backup: "backup", measure: "measuring" };
+// One owner at a time. Start, Stop, Flash, Backup, connect and reconnect all go
+// through this claim so they cannot race.
+function claimPort(owner) {
+  if (state.measuring && owner !== "measure") {
+    log(`Busy: a measurement is running and holds the serial port. Press Stop first, then try ${PORT_OWNER_LABEL[owner] || owner} again.`);
+    return false;
+  }
+  if (state.portOwner && state.portOwner !== owner) {
+    log(`Busy: ${PORT_OWNER_LABEL[state.portOwner] || state.portOwner} holds the serial port. Wait for it to finish${state.portOwner === "measure" ? " or press Stop" : ""}.`);
+    return false;
+  }
+  if (state.flash.status !== "idle" && owner !== "flash" && owner !== "backup" && !(owner === "connect" && state.flash.status === "connecting")) {
+    log(`Busy: the device is ${state.flash.status}. Wait for it to finish.`);
+    return false;
+  }
+  state.portOwner = owner;
+  renderLinkStatus();
+  refreshFlashControls();
+  return true;
+}
+function releasePortOwner(owner) {
+  if (state.portOwner !== owner) return;
+  state.portOwner = null;
+  renderLinkStatus();
+  refreshFlashControls();
+}
+function setPortState(s) {
+  if (!PORT_STATES.includes(s)) return;
+  state.portState = s;
+  renderLinkStatus();
+}
+function renderLinkStatus() {
+  const el = $("linkStatus");
+  if (!el) return;
+  const d = activeDevice();
+  const mock = state.mode === "mock";
+  let text = "link: no device selected — press Select in the Device card";
+  let cls = "";
+  const ls = state.link?.state || "idle";
+  if (state.portOwner === "backup" || state.flash.op === "backup") { text = "link: busy — backing up"; cls = "warn"; }
+  else if (state.portOwner === "flash" || state.flash.status === "flashing" || state.flash.op === "flash") { text = "link: busy — flashing"; cls = "warn"; }
+  else if (state.portOwner === "connect" || state.flash.status === "connecting") { text = "link: busy — selecting and identifying"; cls = "warn"; }
+  else if (state.measuring) {
+    if (ls === "reconnecting") {
+      text = `link lost — reconnecting...${state.link.attempts ? ` (attempt ${state.link.attempts})` : ""}${state.link.needPick ? " — needs a user pick in Device after Stop" : ""}`;
+      cls = "warn";
+    } else if (ls === "lost") {
+      text = "link lost — auto-reconnect is off; finishing with the rows collected";
+      cls = "warn";
+    } else if (ls === "reconnected") {
+      text = "link: reconnected — reading into the same run";
+      cls = "ok";
+    } else if (mock) { text = "link: mock device — reading"; }
+    else { text = "link: connected — reading"; cls = "ok"; }
+  }
+  else if (state.portState === "stopped") { text = "link: stopped — port released; device kept for the next Start"; }
+  else if (state.portState === "flashing") { text = "link: busy — flashing"; cls = "warn"; }
+  else if (d) { text = mock ? "link: mock device" : `link: selected — ${d.chip}${d.port ? " · " + (d.portLabel || "USB serial") : " · port not open (Start reuses the granted port)"}`; }
+  else if (state.portIo > 0) { text = `link: busy — ${state.portIoLabel || "port operation"}`; cls = "warn"; }
+  el.textContent = text;
+  el.dataset.state = ls;
+  el.className = "link-status" + (cls ? " is-" + cls : "");
+}
+// navigator.serial connect/disconnect like serial-terminal: the event target is
+// the SerialPort. Connect wakes a waiting reconnect; disconnect cancels the read
+// so the run enters the reconnect path instead of ending on the first loss.
+function initSerialEvents() {
+  if (!("serial" in navigator) || typeof navigator.serial.addEventListener !== "function") return;
+  navigator.serial.addEventListener("connect", (ev) => {
+    const p = ev?.target || ev?.port || null;
+    if (p) log(`Browser serial connect event: ${portLabelFor(p)}.`);
+    if (p && state.measureOnSerialConnect) state.measureOnSerialConnect(p);
+  });
+  navigator.serial.addEventListener("disconnect", (ev) => {
+    const p = ev?.target || ev?.port || null;
+    if (p) log(`Browser serial disconnect event: ${portLabelFor(p)}.`);
+    if (state.measureOnSerialDisconnect) state.measureOnSerialDisconnect(p);
+  });
+}
+function persistSettings() {
+  try { localStorage.setItem("toiki-settings", JSON.stringify({ autoReconnect: !!state.autoReconnect })); } catch (_) {}
+}
+function restoreSettings() {
+  try {
+    const o = JSON.parse(localStorage.getItem("toiki-settings") || "null");
+    if (o && typeof o.autoReconnect === "boolean") state.autoReconnect = o.autoReconnect;
+  } catch (_) {}
+  const cb = $("autoReconnect");
+  if (cb) cb.checked = state.autoReconnect;
+  renderLinkStatus();
 }
 // Clear RTS (reset) then DTR (GPIO0) on Espressif USB-JTAG only. A guard so a
 // platform without setSignals logs a warning and the close/open still goes on.
@@ -847,7 +1063,7 @@ async function clearResetSignals(port, stage) {
 // Transport.disconnect cancels its reader, waits for the lock, then closes; if
 // that fails or a stale lock remains, retry close a few times. On Espressif
 // USB-JTAG the reset lines are released before every close attempt.
-async function closePort(port, transport) {
+async function closePortUnlocked(port, transport) {
   const race = (pr) => Promise.race([Promise.resolve(pr).catch(() => {}), sleep(1500)]);
   if (transport) {
     if (port && isPortOpen(port)) await clearResetSignals(port, "before closing the port");
@@ -862,22 +1078,25 @@ async function closePort(port, transport) {
   }
   return !isPortOpen(port);
 }
+function closePort(port, transport) {
+  return serialLocked("close", () => closePortUnlocked(port, transport));
+}
 // Open one port for the serial monitor / banner read. A stale open port (a
 // Stop that has not finished closing, an esptool release, a second tab) is
 // closed first and open is retried, so Start does not fail with "port is
 // already open" and does not lose the device row. On Espressif USB-JTAG the
 // reset lines are cleared right after open so the reopen does not assert reset.
-async function openSerialPort(port) {
+async function openSerialPortUnlocked(port) {
   if (!port) throw new Error("no serial port");
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (isPortOpen(port)) await closePort(port, null);
+    if (isPortOpen(port)) await closePortUnlocked(port, null);
     try {
       await port.open({ baudRate: 115200 });
       await clearResetSignals(port, "after opening the port");
       return true;
     } catch (e) {
       if (e?.name === "InvalidStateError" && attempt < 2) {
-        await closePort(port, null);
+        await closePortUnlocked(port, null);
         await sleep(200);
         continue;
       }
@@ -886,10 +1105,18 @@ async function openSerialPort(port) {
   }
   throw new Error("port is still busy — press × on the device row to release it, then press Start again");
 }
+function openSerialPort(port) {
+  return serialLocked("open", () => openSerialPortUnlocked(port));
+}
 async function disconnectDevice(id, { logIt = true } = {}) {
   const d = state.devices.find((x) => x.id === id);
   if (!d || d._disconnecting) return;
   d._disconnecting = true;
+  if (state.measuring && d.kind === "real" && d.id === state.activeDeviceId) {
+    log("Stopping the measurement before disconnecting the device…");
+    stopMeasurement("disconnect");
+    if (state.measureDone) await state.measureDone;
+  }
   await closePort(d.port, d.transport);
   d.loader = null; d.transport = null; d.port = null; d.identified = false;
   const idx = state.devices.indexOf(d);
@@ -899,21 +1126,30 @@ async function disconnectDevice(id, { logIt = true } = {}) {
     state.activeDeviceId = next ? next.id : null;
   }
   syncActiveDevice();
+  if (!activeDevice()) {
+    try { localStorage.removeItem("toiki-device"); } catch (_) {}
+    setPortState("disconnected");
+  } else {
+    persistDevice();
+    setPortState("identified");
+  }
+  renderLinkStatus();
   if (logIt) log(d.kind === "mock" ? `Disconnected ${d.chip}.` : `Disconnected ${d.chip} — port released.`);
 }
 async function releaseTransportKeepDevice(d) {
-  // Shared-device model: one connected row serves Flash + Measure.
-  // Release the esptool loader transport and make sure the port is really
-  // closed, keeping the device row and port for Measure (or a fresh identify).
+  // Shared-device model: one selected row in the Device card serves Flash +
+  // Measure. Release the esptool loader transport and make sure the port is
+  // really closed, keeping the device row and port for Measure (or a fresh identify).
   if (!d) return;
   await closePort(d.port, d.transport);
   d.transport = null; d.loader = null; d.needsIdentify = d.kind === "real";
   syncActiveDevice();
+  persistDevice();
 }
 function sharedDeviceText() {
   const d = activeDevice();
-  if (!d) return "Shared device: none connected — Start will ask for a port and keep it as the shared device.";
-  return `Shared device: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""} · ${d.kind === "mock" ? "MOCK" : (d.portLabel || "USB serial")}${d.needsIdentify ? " · reconnect + identify before flash/backup" : ""}. Use × in the Device card to disconnect and release the port.`;
+  if (!d) return "Shared selected device: none — press Select in the Device card first (first pick stays manual). Start can then reuse that same row and port.";
+  return `Shared selected device: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""} · ${d.kind === "mock" ? "MOCK" : (d.portLabel || "USB serial")}${d.needsIdentify ? (d.kind === "real" && !d.port ? " · port not open (Start reuses the granted port)" : " · reconnect + identify before flash/backup") : ""}. Device card and Monitor use this same row and port. Use × in the Device card to disconnect and release the port.`;
 }
 async function cleanupSerial() {
   for (const d of [...state.devices]) await disconnectDevice(d.id, { logIt: false });
@@ -928,6 +1164,7 @@ async function connectAndIdentify() {
     state.devices.push(dev);
     if (!$("s-port").value) { $("s-port").value = "mock"; $("s-port").dispatchEvent(new Event("input")); }
     setActiveDevice(dev.id);
+    setPortState("identified");
     log("Mock device identified: ESP32-S3 (mock), MAC 24:6F:28:AA:BB:CC.");
     return true;
   }
@@ -936,9 +1173,11 @@ async function connectAndIdentify() {
   try {
     state.pendingDevice = {};
     const shared = activeDevice();
-    port = (shared && shared.kind === "real" && shared.port && shared.needsIdentify)
-      ? shared.port
-      : await navigator.serial.requestPort();
+    // Reuse the selected row's port (or its already-granted port) before asking
+    // the user to pick again. First pick stays manual.
+    if (shared && shared.kind === "real" && shared.port && shared.needsIdentify) port = shared.port;
+    else if (shared && shared.kind === "real" && !shared.port) port = await findGrantedPortForDevice(shared);
+    if (!port) port = await navigator.serial.requestPort();
     const duplicate = state.devices.find((d) => d.port === port && d.loader);
     if (duplicate) { setActiveDevice(duplicate.id); log("That port is already in the connected devices list — made its row active."); return true; }
     transport = new Transport(port, false);
@@ -956,16 +1195,22 @@ async function connectAndIdentify() {
       await closePort(port, transport);
       return false;
     }
-    let portLabel = "USB serial";
-    try { const info = port.getInfo?.() || {};
-      if (info.usbVendorId) portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`;
-    } catch (_) {}
-    const existing = state.devices.find((d) => d.port === port);
+    const portLabel = portLabelFor(port);
+    const info = portUsbInfo(port);
+    // Reuse the selected real row when no other row owns this port, so Select
+    // never adds a second undifferentiated device row.
+    const existing = state.devices.find((d) => d.port === port) || (shared && shared.kind === "real" ? shared : null);
     const dev = existing || { id: uuid(), kind: "real", verify: "No flash yet" };
-    Object.assign(dev, { chip, mac: state.pendingDevice?.mac || dev.mac || "—", features: state.pendingDevice?.features || dev.features || "—", fwVersion: dev.fwVersion || "unreported", portLabel, port, transport, loader, identified: true, needsIdentify: false });
+    Object.assign(dev, {
+      chip, mac: state.pendingDevice?.mac || dev.mac || "—", features: state.pendingDevice?.features || dev.features || "—",
+      fwVersion: dev.fwVersion || "unreported", portLabel, port, transport, loader, identified: true, needsIdentify: false,
+      usb: info.usbVendorId ? { vendorId: info.usbVendorId, productId: info.usbProductId ?? 0 } : (dev.usb || null),
+    });
     if (!existing) state.devices.push(dev);
     if (!$("s-port").value) { $("s-port").value = portLabel; $("s-port").dispatchEvent(new Event("input")); }
     setActiveDevice(dev.id);
+    setPortState("identified");
+    persistDevice();
     log(`Device identified: ${chip}, MAC ${dev.mac}. If that is not the board you connected, press × to release the port.`);
     return true;
   } catch (e) {
@@ -973,6 +1218,7 @@ async function connectAndIdentify() {
     const partial = state.pendingDevice || {};
     if (partial.chip) log(`Loader saw ${partial.chip}${partial.mac ? " (MAC " + partial.mac + ")" : ""} before the connect failed.`);
     if (port) await closePort(port, transport);
+    setPortState(activeDevice() ? "identified" : "disconnected");
     log("Port released. Fix the cause, then Connect again — no page reload needed.");
     return false;
   }
@@ -1010,6 +1256,11 @@ function settleConfirm(value) {
 }
 
 async function flashBin() {
+  if (state.flash.status !== "idle") { log("Busy: a flash or backup is already running."); return; }
+  if (!claimPort("flash")) return;
+  try { await flashBinCore(); } finally { releasePortOwner("flash"); setPortState(activeDevice() ? "identified" : "disconnected"); }
+}
+async function flashBinCore() {
   if (!state.bin || state.bin.valid === false) { log("ERROR: no valid bin loaded."); return; }
   if (state.mode !== "mock") {
     const dev = activeDevice();
@@ -1028,6 +1279,7 @@ async function flashBin() {
   state.flash.cancel = false;
   state.flash.op = "flash";
   setFlashState("flashing");
+  setPortState("flashing");
   flashProgress(0, state.bin.size);
   setFlashStatus(`Flashing ${state.bin.name} at 0x${offset.toString(16)} — keep the board connected.`, "info");
   log(`Flashing ${state.bin.name} at 0x${offset.toString(16)} (${state.bin.size} bytes)…`);
@@ -1187,6 +1439,11 @@ function parsePartitionTable(bytes) {
   return parts;
 }
 async function backupFlash() {
+  if (state.flash.status !== "idle") { log("Busy: a flash or backup is already running."); return; }
+  if (!claimPort("backup")) return;
+  try { await backupFlashCore(); } finally { releasePortOwner("backup"); setPortState(activeDevice() ? "identified" : "disconnected"); }
+}
+async function backupFlashCore() {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const flashMb = selectedFlashMb();
   const total = flashMb ? flashMb * 1024 * 1024 : FLASH_SIZE_BYTES;
@@ -1205,6 +1462,7 @@ async function backupFlash() {
   try {
     state.flash.op = "backup";
     setFlashState("flashing");
+    setPortState("flashing");
     setFlashStatus(`Backing up ${imageLabel} — do not unplug.`, "info");
     let got = 0;
     flashProgress(0, total);
@@ -1590,9 +1848,32 @@ function drawChart() {
 }
 function setMeasureState(s) {
   $("measureState").textContent = s;
-  $("measureState").className = "pill " + (s === "measuring" ? "pill-ok" : s.startsWith("done") ? (s.endsWith("fail") ? "pill-warn" : "pill-ok") : "pill-muted");
-  $("startMeasureBtn").disabled = s === "measuring";
-  $("stopMeasureBtn").disabled = s !== "measuring";
+  const active = s === "measuring" || s === "reconnecting" || s === "link lost" || s === "stopping";
+  const warn = s === "reconnecting" || s === "link lost" || s === "stopping" || (s.startsWith("done") && s.endsWith("fail"));
+  $("measureState").className = "pill " + (warn ? "pill-warn" : active ? "pill-ok" : s.startsWith("done") ? "pill-ok" : "pill-muted");
+  $("startMeasureBtn").disabled = active;
+  $("stopMeasureBtn").disabled = !active || s === "stopping";
+}
+function resolveMeasureDone() {
+  const r = state.measureDoneResolve;
+  state.measureDoneResolve = null;
+  state.measureDone = null;
+  if (r) r();
+}
+// Single Stop path used by the button, disconnect and tests. Stop releases the
+// port reliably and keeps the selected device row for the next Start.
+function stopMeasurement(reason = "user") {
+  if (!state.measuring) return;
+  if (state.mode === "mock") {
+    clearInterval(state.measureTimer);
+    clearTimeout(state.measureTimeout);
+    finishMeasure(state.measureTest || $("m-test").value);
+    return;
+  }
+  state.measureStopRequested = true;
+  setMeasureState("stopping");
+  if (state.measureCancel) state.measureCancel();
+  log(reason === "disconnect" ? "Stop requested — releasing the serial port before disconnect…" : "Stop requested — releasing the serial port…");
 }
 function liveUpdate() {
   const last = state.trace[state.trace.length - 1];
@@ -1663,9 +1944,10 @@ function renderMetrics(stop) {
     qRow.hidden = false;
     const q = $("mQuality");
     const cov = `coverage ${fmt(m.coverage_pct ?? 0, 1)}% (${fmt(m.covered_s ?? m.duration_s, 1)} s of ${fmt(m.host_elapsed_s ?? m.duration_s, 1)} s) · resets ${m.resets ?? 0} · longest gap ${m.gap_max_ms ?? 0} ms`;
+    const linkNote = m.link_lost_count ? ` · link lost x${m.link_lost_count}${m.link_reconnected_count ? ` (reconnected x${m.link_reconnected_count})` : ""}${m.link_lost_ms ? `, ${fmt(m.link_lost_ms / 1000, 1)} s` : ""}` : "";
     if (q) q.textContent = m.data_warning
-      ? `⚠ ${m.data_warning}${m.quality ? ` (${m.quality})` : ""} — ${cov}`
-      : `${cov} — OK`;
+      ? `⚠ ${m.data_warning}${m.quality ? ` (${m.quality})` : ""} — ${cov}${linkNote}`
+      : `${cov}${linkNote}${m.link_lost_count ? "" : " — OK"}`;
   }
   updateRateHelper(m.rows >= 2 ? m.rate_hz : "");
 }
@@ -1677,10 +1959,22 @@ function finishMeasure(test) {
   clearTimeout(state.measureTimeout);
   state.measureTimer = null;
   state.measureTimeout = null;
+  clearInterval(state.measureClock);
+  state.measureClock = null;
   state.measureCancel = null;
+  state.measureStopRequested = false;
   const rows = state.trace;
   const hostElapsedS = state.measureStartWall ? Math.max(0.001, (Date.now() - state.measureStartWall) / 1000) : 0;
   const m = computeMetrics(rows, state.traceBadRows, Number($("m-expected-rate")?.value) || 0, hostElapsedS);
+  // Pass 11: link loss during the run is a data-quality note, not a new
+  // verdict gate. The current verdict rule stays in judgeMeasurement.
+  m.link_lost_count = state.measureLinkLostCount || 0;
+  m.link_reconnected_count = state.measureReconnectCount || 0;
+  m.link_lost_ms = Math.round(state.measureLinkLostMs || 0);
+  if (m.link_lost_count > 0) {
+    const ln = `link lost x${m.link_lost_count}${m.link_reconnected_count ? `, reconnected x${m.link_reconnected_count}` : ""}${m.link_lost_ms ? `, ${fmt(m.link_lost_ms / 1000, 1)} s` : ""}`;
+    m.quality = m.quality ? `${m.quality}; ${ln}` : ln;
+  }
   const judged = judgeMeasurement(test, m, rows, state.measureRequestedS);
   const verdict = judged.verdict;
   const verdictReason = judged.reasons.join("; ");
@@ -1709,6 +2003,9 @@ function finishMeasure(test) {
   persistRuns();
   drawChart();
   refreshExportState();
+  if (state.mode !== "mock") setPortState("stopped");
+  renderLinkStatus();
+  resolveMeasureDone();
 }
 // Changing Data Rate recomputes the last stop's verdict from its stored trace,
 // so the shown verdict can never be stale against the field.
@@ -1730,6 +2027,10 @@ function recalcLastVerdict() {
 }
 async function startMeasure() {
   if (state.measuring) return;
+  if (state.flash.status !== "idle") { log("Busy — wait for the flash or backup to finish before starting a measurement."); return; }
+  const serialMode = state.mode !== "mock";
+  if (serialMode && !claimPort("measure")) return;
+  if (!serialMode && state.portOwner) { log("Busy: the serial port is in use. Wait for it to finish before starting a mock measurement."); return; }
   const test = $("m-test").value;
   const durationS = Math.max(2, Number($("m-duration").value) || DEFAULT_DURATION_S[test] || 15);
   const tubeMm = Number($("m-tube").value) || 0;
@@ -1742,144 +2043,365 @@ async function startMeasure() {
   state.measureTest = test;
   state.measureStartWall = Date.now();
   state.measureResetLogged = false;
+  state.measureStopRequested = false;
+  state.measureLinkLostCount = 0;
+  state.measureReconnectCount = 0;
+  state.measureLinkLostMs = 0;
+  state.measureLostAt = 0;
+  state.link = { state: "idle", attempts: 0, needPick: false };
+  state.measureDone = new Promise((resolve) => { state.measureDoneResolve = resolve; });
   state.measuring = true;
+  // Wall clock keeps ticking in the UI even when the serial link is lost.
+  clearInterval(state.measureClock);
+  state.measureClock = setInterval(() => { if (state.measuring) liveUpdate(); }, 250);
   setMeasureState("measuring");
   $("metrics").hidden = true;
   if ($("mVerdictReasonRow")) $("mVerdictReasonRow").hidden = true;
   updateRateHelper("");
   drawChart();
   log(`Starting ${test} (${TEST_VERSIONS[test]}), ${durationS} s, tube ${tubeMm} mm, vent ${ventMm} mm.`);
-  if (state.mode === "mock") {
-    const full = mockTrace(test, durationS, tubeMm, ventMm);
-    let i = 0;
-    state.measureTimer = setInterval(() => {
-      if (!state.measuring || i >= full.length) { finishMeasure(test); return; }
-      state.trace.push(full[i++]);
-      liveUpdate();
-      if (i % 5 === 0) drawChart();
-    }, 20);
-    state.measureTimeout = setTimeout(() => { if (state.measuring) finishMeasure(test); }, durationS * 1000 + 500);
-  } else {
-    await realMeasure(test, durationS, tubeMm, ventMm);
+  try {
+    if (state.mode === "mock") {
+      const full = mockTrace(test, durationS, tubeMm, ventMm);
+      let i = 0;
+      state.measureTimer = setInterval(() => {
+        if (!state.measuring || i >= full.length) { finishMeasure(test); return; }
+        state.trace.push({ ...full[i++], host_ms: Date.now() - state.measureStartWall });
+        liveUpdate();
+        if (i % 5 === 0) drawChart();
+      }, 20);
+      state.measureTimeout = setTimeout(() => { if (state.measuring) finishMeasure(test); }, durationS * 1000 + 500);
+    } else {
+      await realMeasure(test, durationS, tubeMm, ventMm);
+    }
+  } catch (e) {
+    log("ERROR starting measurement: " + (e?.message || e));
+    setMeasureState("error — see log");
+    state.measuring = false;
+    state.measureFinished = true;
+    resolveMeasureDone();
+  } finally {
+    if (!state.measuring) { clearInterval(state.measureClock); state.measureClock = null; }
+    if (serialMode) {
+      if (!state.measureFinished) { state.measuring = false; state.measureFinished = true; resolveMeasureDone(); }
+      releasePortOwner("measure");
+      renderLinkStatus();
+    }
   }
 }
+
 async function realMeasure(test, durationS, tubeMm, ventMm) {
-  if (!("serial" in navigator)) { log("ERROR: no WebSerial — switch to Mock mode."); setMeasureState("idle"); state.measuring = false; state.measureFinished = true; return; }
-  // Shared device: release the loader transport completely and make sure the
-  // port closed, keep the device row and its port for Measure. Explicit × is
-  // the full disconnect. openSerialPort below clears any stale open port, so
-  // Start does not fail with "port is already open".
+  const abortStart = (msg, stateText = "error — see log") => {
+    log(msg);
+    setMeasureState(stateText);
+    state.measuring = false;
+    state.measureFinished = true;
+    setPortState(activeDevice() ? "identified" : "disconnected");
+    resolveMeasureDone();
+  };
+  if (!("serial" in navigator) && typeof state.grantedPortsProvider !== "function") {
+    abortStart("ERROR: no WebSerial — switch to Mock mode.", "idle");
+    return;
+  }
+  // Shared single device: release the loader transport, keep the row and port.
   const shared = activeDevice();
   if (shared && shared.kind === "real" && (shared.loader || shared.transport)) {
-    log("Releasing the flash/identify transport; shared device stays connected for Measure…");
+    log("Releasing the flash/identify transport; the selected device stays connected for Measure…");
     await releaseTransportKeepDevice(shared);
   }
-  const parser = new SerialTraceParser(tubeMm, ventMm);
-  let port = null;
-  let reader = null;
-  try {
-    const sharedDev = activeDevice();
-    if (sharedDev && sharedDev.kind === "real" && sharedDev.port) {
-      port = sharedDev.port;
-      log("Measuring on the shared connected device (no new port pick).");
-    } else {
-      port = await navigator.serial.requestPort();
-      const dev = { id: uuid(), kind: "real", chip: "ESP32-S3 (measure)", mac: "—", features: "—", fwVersion: "unreported", verify: "No flash yet", portLabel: "USB serial", port, transport: null, loader: null, identified: false, needsIdentify: true };
-      try { const info = port.getInfo?.() || {}; if (info.usbVendorId) dev.portLabel = `USB ${info.usbVendorId.toString(16).padStart(4, "0")}:${(info.usbProductId || 0).toString(16).padStart(4, "0")}`; } catch (_) {}
-      state.devices.push(dev); setActiveDevice(dev.id);
+  // One selected device row. If none exists yet, first pick stays manual.
+  let dev = activeDevice();
+  if (!dev || dev.kind !== "real") {
+    log("No device selected yet — pick the Feather in the browser dialog once; that row is used for Measure.");
+    const connected = await connectAndIdentify();
+    dev = activeDevice();
+    if (!connected || !dev || dev.kind !== "real") {
+      abortStart("No serial port selected — measurement stopped.", "idle");
+      return;
     }
-    await openSerialPort(port);
-    state.measurePort = port;
+  }
+  // Reuse the selected row's port, else a port the browser already granted for
+  // this device (getPorts). Only when neither exists ask for a manual pick.
+  let port = null;
+  if (dev.port) port = dev.port;
+  if (!port) port = await findGrantedPortForDevice(dev);
+  if (!port) {
     try {
-      const writer = port.writable.getWriter();
+      if (!navigator.serial || typeof navigator.serial.requestPort !== "function") throw new Error("requestPort unavailable");
+      log("No granted port for the selected device — pick the Feather's USB serial port in the browser dialog (first pick stays manual).");
+      port = await navigator.serial.requestPort();
+    } catch (e) {
+      abortStart(e?.name === "NotFoundError" ? "No serial port selected — measurement stopped." : "ERROR: could not get a serial port for the selected device: " + (e?.message || e), e?.name === "NotFoundError" ? "idle" : "error — see log");
+      return;
+    }
+  }
+  dev.port = port;
+  updateDeviceIdentityFromPort(dev, port);
+  dev.needsIdentify = true; // a later flash/backup needs a fresh identify
+  if (!dev.chip || dev.chip === "—") dev.chip = "ESP32-S3 (serial)";
+  syncActiveDevice();
+  persistDevice();
+
+  const parser = new SerialTraceParser(tubeMm, ventMm);
+  const runStartWall = state.measureStartWall;
+  const stopAt = runStartWall + durationS * 1000;
+  let buf = "";
+  let firstSampleLogged = false;
+  let reader = null;
+  let activePort = null;
+  let connectHint = null;
+  let wakeReconnect = null;
+
+  const processChunk = (value) => {
+    buf += value;
+    if (buf.length > 65536) {
+      state.traceBadRows++;
+      if (state.measureBadExamples.length < 3) state.measureBadExamples.push("serial buffer overflow without newline");
+      recordRawLine("(serial buffer overflow without newline)", { type: "bad" });
+      buf = "";
+    }
+    let idx;
+    while ((idx = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      const parsed = parser.parse(line);
+      recordRawLine(line, parsed);
+      if (parsed.type === "comment" || parsed.type === "header") continue;
+      if (parsed.type === "bad") {
+        state.traceBadRows++;
+        if (state.measureBadExamples.length < 3) {
+          state.measureBadExamples.push(`${parsed.reason || "bad line"}: ${line.slice(0, 80)}`);
+        }
+        continue;
+      }
+      if (state.trace.length === 0 && !firstSampleLogged) {
+        firstSampleLogged = true;
+        log(parser.format === "pa"
+          ? "First sample: SEN-01 t_ms,pa raw pressure (Pa) — baseline = first sample; EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02."
+          : "First sample: sketch CSV (t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc…).");
+      }
+      const prev = state.trace[state.trace.length - 1];
+      if (prev && parsed.row.t_ms < prev.t_ms && !state.measureResetLogged) {
+        state.measureResetLogged = true;
+        log("Timestamp went backward during the run (board reset or millis() restart) — keeping all rows from both segments.");
+      }
+      // Host arrival time: wall time from Start to this row's arrival. Kept on
+      // every row, so rows before and after a lost link share one clock.
+      parsed.row.host_ms = Math.max(0, Date.now() - runStartWall);
+      state.trace.push(parsed.row);
+      liveUpdate();
+    }
+    drawChart();
+  };
+
+  const releaseReader = async () => {
+    if (reader) {
+      try { await reader.cancel(); } catch (_) {}
+      try { reader.releaseLock(); } catch (_) {}
+      reader = null;
+    }
+    if (activePort) {
+      const closing = activePort;
+      activePort = null;
+      state.measurePort = null;
+      const closed = await closePort(closing, null);
+      if (!closed) log("Warning: the serial port did not confirm close — press × on the device row to release it before the next Start.");
+    }
+  };
+
+  const markLost = (reason) => {
+    if (state.measureFinished || state.measureStopRequested) return;
+    if (state.link.state !== "reconnecting" && state.link.state !== "lost") {
+      state.measureLinkLostCount++;
+      state.measureLostAt = Date.now();
+      log(`Link lost during the run${reason ? " (" + reason + ")" : ""} — keeping ${state.trace.length} rows and the wall clock running.`);
+    }
+    state.link.state = state.autoReconnect ? "reconnecting" : "lost";
+    state.link.attempts = 0;
+    state.link.needPick = false;
+    setPortState(state.autoReconnect ? "reconnecting" : "lost");
+    renderLinkStatus();
+    setMeasureState(state.autoReconnect ? "reconnecting" : "link lost");
+    if (!state.autoReconnect) {
+      log("Auto-reconnect is off — finishing with the rows collected so far.");
+      state.measureStopRequested = true;
+      if (wakeReconnect) wakeReconnect();
+    }
+  };
+
+  const waitReconnect = (ms) => new Promise((resolve) => {
+    if (state.measureStopRequested || !state.measuring || Date.now() >= stopAt || !state.autoReconnect) { resolve(); return; }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (wakeReconnect === finish) wakeReconnect = null;
+      resolve();
+    };
+    const timer = setTimeout(finish, Math.max(0, Math.min(ms, stopAt - Date.now())));
+    wakeReconnect = finish;
+  });
+
+  const abortRead = () => {
+    try { reader?.cancel().catch(() => {}); } catch (_) {}
+    if (wakeReconnect) wakeReconnect();
+  };
+  state.measureCancel = abortRead;
+  // Wake the blocked read/wait at the wall-clock duration limit and on Stop.
+  state.measureTimeout = setTimeout(abortRead, Math.max(0, stopAt - Date.now()));
+  state.measureWake = () => { if (wakeReconnect) wakeReconnect(); };
+  // navigator.serial events: connect wakes reconnect and offers the port;
+  // disconnect cancels the read so the run enters the reconnect path.
+  state.measureOnSerialConnect = (evPort) => {
+    if (!state.measuring) return;
+    if (evPort && !portMatchesDevice(evPort, dev) && !isFeatherPort(evPort)) return;
+    if (evPort) connectHint = evPort;
+    if (state.link.state === "reconnecting" && wakeReconnect) wakeReconnect();
+  };
+  state.measureOnSerialDisconnect = (evPort) => {
+    if (!state.measuring) return;
+    if (evPort && activePort && evPort !== activePort && !portMatchesDevice(evPort, dev)) return;
+    try { reader?.cancel().catch(() => {}); } catch (_) {}
+  };
+
+  try {
+    log("Measuring on the shared selected device (same row and port, no new port pick).");
+    activePort = port;
+    await openSerialPort(activePort);
+    state.measurePort = activePort;
+    try {
+      const writer = activePort.writable.getWriter();
       await writer.write(new TextEncoder().encode("z\n")); // re-zero (sketch 02/03; SEN-01 ignores)
       writer.releaseLock();
       log("Sent re-zero (z) over serial (sketch 02/03; SEN-01 ignores it). Reading CSV lines…");
     } catch (e) {
       log("Warning: could not send re-zero, continuing: " + (e?.message || e));
     }
-    reader = port.readable.pipeThrough(new TextDecoderStream()).getReader();
-    let buf = "";
-    let cancel = false;
-    const t0 = Date.now();
-    const stopAt = t0 + durationS * 1000;
-    const abortRead = () => {
-      cancel = true;
-      try { reader.cancel().catch(() => {}); } catch (_) {}
-    };
-    state.measureCancel = abortRead;
-    // reader.read() blocks while the board is silent (boot logs only, no rows),
-    // so the duration limit and Stop cancel the pending read instead of waiting
-    // forever for a line that may never arrive.
-    state.measureTimeout = setTimeout(abortRead, durationS * 1000);
-    try {
-      while (state.measuring && !cancel && Date.now() < stopAt) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (!value) continue;
-        buf += value;
-        if (buf.length > 65536) {
-          state.traceBadRows++;
-          if (state.measureBadExamples.length < 3) state.measureBadExamples.push("serial buffer overflow without newline");
-          recordRawLine("(serial buffer overflow without newline)", { type: "bad" });
-          buf = "";
+    reader = activePort.readable.pipeThrough(new TextDecoderStream()).getReader();
+    setPortState("measuring");
+    state.link.state = "connected";
+    state.link.attempts = 0;
+    renderLinkStatus();
+    setMeasureState("measuring");
+
+    while (state.measuring && !state.measureStopRequested && Date.now() < stopAt) {
+      let lossReason = null;
+      try {
+        while (state.measuring && !state.measureStopRequested && Date.now() < stopAt) {
+          const { value, done } = await reader.read();
+          if (done) { lossReason = "stream closed"; break; }
+          if (!value) continue;
+          processChunk(value);
         }
-        let idx;
-        while ((idx = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 1);
-          const parsed = parser.parse(line);
-          recordRawLine(line, parsed);
-          if (parsed.type === "comment" || parsed.type === "header") continue;
-          if (parsed.type === "bad") {
-            state.traceBadRows++;
-            if (state.measureBadExamples.length < 3) {
-              state.measureBadExamples.push(`${parsed.reason || "bad line"}: ${line.slice(0, 80)}`);
+      } catch (e) {
+        lossReason = e?.message || e?.name || "read error";
+      }
+      if (state.measureStopRequested || !state.measuring || Date.now() >= stopAt) break;
+      if (!lossReason) break;
+      // Stream ended or failed before the selected duration: release, mark lost,
+      // keep the wall clock running and retry the granted port with backoff.
+      await releaseReader();
+      markLost(lossReason);
+      if (!state.autoReconnect || state.measureStopRequested || !state.measuring) break;
+      let reopened = false;
+      let delayIdx = 0;
+      while (state.measuring && !state.measureStopRequested && state.autoReconnect && Date.now() < stopAt) {
+        state.link.attempts++;
+        renderLinkStatus();
+        log(`Reconnect attempt ${state.link.attempts}: looking for the granted Feather port (VID 303a / PID 1001)…`);
+        let candidate = null;
+        if (connectHint) { candidate = connectHint; connectHint = null; }
+        if (!candidate) { try { candidate = await findGrantedPortForDevice(dev); } catch (_) {} }
+        if (!candidate) {
+          if (!state.link.needPick) {
+            state.link.needPick = true;
+            log("Port not available to reopen automatically. If the board re-enumerated into a new port, stop this run, then press Select in the Device card and pick the Feather again. The run keeps its rows and finishes at the selected duration. The BMP585 sensor is firmware-owned — host reconnect cannot re-initialise it.");
+          }
+          renderLinkStatus();
+        } else {
+          try {
+            activePort = candidate;
+            dev.port = candidate;
+            updateDeviceIdentityFromPort(dev, candidate);
+            await openSerialPort(activePort);
+            state.measurePort = activePort;
+            reader = activePort.readable.pipeThrough(new TextDecoderStream()).getReader();
+            state.link.state = "reconnected";
+            state.link.needPick = false;
+            state.measureReconnectCount++;
+            const lostFor = state.measureLostAt ? Math.max(0, Date.now() - state.measureLostAt) : 0;
+            state.measureLinkLostMs += lostFor;
+            state.measureLostAt = 0;
+            setPortState("measuring");
+            renderLinkStatus();
+            setMeasureState("measuring");
+            syncActiveDevice();
+            persistDevice();
+            log(`Reconnected on attempt ${state.link.attempts} — reading into the same run (${state.trace.length} rows kept).`);
+            reopened = true;
+            break;
+          } catch (e) {
+            try { await closePort(activePort, null); } catch (_) {}
+            activePort = null; state.measurePort = null; reader = null; dev.port = null;
+            const nm = e?.name || "Error";
+            if (nm === "NotAllowedError" || nm === "SecurityError" || nm === "NotFoundError") {
+              state.link.needPick = true;
+              log(`Reconnect refused by the browser (${nm}): this port needs a new user pick. Stop this run, then press Select in the Device card and choose the Feather; collected rows are kept and export stays available.`);
+              renderLinkStatus();
+            } else {
+              log(`Reconnect attempt ${state.link.attempts} failed (${nm}: ${e?.message || e}).`);
             }
-            continue;
           }
-          if (state.trace.length === 0) {
-            log(parser.format === "pa"
-              ? "First sample: SEN-01 t_ms,pa raw pressure (Pa) — baseline = first sample; EMA 0.30, deadband 0.20 hPa, span 37 hPa mirror sketch 02."
-              : "First sample: sketch CSV (t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc…).");
-          }
-          const prev = state.trace[state.trace.length - 1];
-          if (prev && parsed.row.t_ms < prev.t_ms && !state.measureResetLogged) {
-            state.measureResetLogged = true;
-            log("Timestamp went backward during the run (board reset or millis() restart) — keeping all rows from both segments.");
-          }
-          state.trace.push(parsed.row);
-          liveUpdate();
         }
-        drawChart();
+        if (reopened) break;
+        await waitReconnect(RECONNECT_BACKOFF_MS[Math.min(delayIdx++, RECONNECT_BACKOFF_MS.length - 1)]);
       }
-    } finally {
-      clearTimeout(state.measureTimeout);
-      state.measureTimeout = null;
-      try { await reader.cancel(); } catch (_) {}
-      try { reader.releaseLock(); } catch (_) {}
-      state.measureCancel = null;
-      const closing = port;
-      port = null;
-      if (closing) {
-        const closed = await closePort(closing, null);
-        if (!closed) log("Warning: the serial port did not confirm close — press × on the device row to release it before the next Start.");
-        else log("Serial port released.");
-      }
-      state.measurePort = null;
+      if (!reopened) break;
     }
+    if (state.link.state === "reconnecting" || state.link.state === "lost") {
+      const lostFor = state.measureLostAt ? Math.max(0, Date.now() - state.measureLostAt) : 0;
+      state.measureLinkLostMs += lostFor;
+      state.measureLostAt = 0;
+    }
+    await releaseReader();
+    if (state.measureStopRequested) log("Stop requested — serial port released; rows kept and the selected device row kept for the next Start.");
+    else if (Date.now() >= stopAt) log("Selected duration reached — serial port released; rows kept.");
+    setPortState("stopped");
     finishMeasure(test);
   } catch (e) {
-    log(e?.name === "NotFoundError"
-      ? "No serial port selected — measurement stopped."
-      : e?.name === "InvalidStateError" && /open/i.test(e?.message || "")
-        ? "ERROR starting measurement: the serial port is already open (another toiki tab, an unfinished close, or another program). Press × on the device row to release it, then Start again. Device kept."
-        : "ERROR measuring: " + (e?.message || e));
-    setMeasureState(e?.name === "NotFoundError" ? "idle" : "error — see log");
-    state.measuring = false;
-    state.measureFinished = true;
-    if (port) await closePort(port, null);
+    if (state.trace.length > 0 || state.measureFinished === false && state.measureStopRequested) {
+      log("ERROR measuring: " + (e?.message || e) + " — finishing with the rows collected.");
+      await releaseReader();
+      setPortState("stopped");
+      finishMeasure(test);
+    } else {
+      log(e?.name === "NotFoundError"
+        ? "No serial port selected — measurement stopped."
+        : e?.name === "InvalidStateError" && /open/i.test(e?.message || "")
+          ? "ERROR starting measurement: the serial port is already open (another toiki tab, an unfinished close, or another program). Press × on the device row to release it, then Start again. Device kept."
+          : "ERROR measuring: " + (e?.message || e));
+      await releaseReader();
+      setMeasureState(e?.name === "NotFoundError" ? "idle" : "error — see log");
+      state.measuring = false;
+      state.measureFinished = true;
+      setPortState(activeDevice() ? "identified" : "disconnected");
+      resolveMeasureDone();
+    }
+  } finally {
+    clearTimeout(state.measureTimeout);
+    state.measureTimeout = null;
+    state.measureCancel = null;
+    state.measureWake = null;
+    state.measureOnSerialConnect = null;
+    state.measureOnSerialDisconnect = null;
     state.measurePort = null;
+    if (wakeReconnect) wakeReconnect();
+    state.link.state = "idle";
+    state.link.attempts = 0;
+    state.link.needPick = false;
+    if (!state.measureFinished) { state.measuring = false; state.measureFinished = true; resolveMeasureDone(); }
+    renderLinkStatus();
   }
 }
 
@@ -1958,7 +2480,10 @@ function buildSessionRows() {
     tn("trace.gaps", m.gaps, "count");
     tn("trace.resets", m.resets ?? 0, "count");
     tn("trace.gap_max_ms", m.gap_max_ms ?? 0, "ms");
-    push("trace.quality", "text", m.data_warning ? `${m.data_warning}${m.quality ? ` (${m.quality})` : ""}` : "ok — no data gaps or timestamp resets", "");
+    tn("trace.link_lost", m.link_lost_count ?? 0, "count");
+    tn("trace.link_reconnected", m.link_reconnected_count ?? 0, "count");
+    tn("trace.link_lost_ms", m.link_lost_ms ?? 0, "ms");
+    push("trace.quality", "text", m.data_warning ? `${m.data_warning}${m.quality ? ` (${m.quality})` : ""}` : (m.quality || "ok — no data gaps or timestamp resets"), "");
     tn("trace.pa_min", fmt(m.pa_min, 3), "Pa");
     tn("trace.pa_max", fmt(m.pa_max, 3), "Pa");
     tn("trace.pa_mean", fmt(m.pa_mean, 3), "Pa");
@@ -2027,9 +2552,11 @@ function validateCsv(text) {
 }
 function traceCsv(stop) {
   const rows = stop ? stop.traceRows : state.trace;
-  const lines = ["t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc,tube_mm,vent_mm"];
+  // host_ms is the host arrival time from Start to that row; it is added by
+  // pass 11 and stays empty for rows recorded before it existed.
+  const lines = ["t_ms,raw_hPa,smoothed_hPa,delta_hPa,cc,tube_mm,vent_mm,host_ms"];
   for (const r of rows) {
-    lines.push([r.t_ms, fmt(r.raw_hPa, 3), fmt(r.smoothed_hPa, 3), fmt(r.delta_hPa, 3), r.cc, r.tube_mm, r.vent_mm].join(","));
+    lines.push([r.t_ms, fmt(r.raw_hPa, 3), fmt(r.smoothed_hPa, 3), fmt(r.delta_hPa, 3), r.cc, r.tube_mm, r.vent_mm, r.host_ms ?? ""].join(","));
   }
   return lines.join("\n") + "\n";
 }
@@ -2509,6 +3036,213 @@ async function selfTest() {
     try { if (runsBak === null) localStorage.removeItem("toiki-runs"); else localStorage.setItem("toiki-runs", runsBak); } catch (_) {}
     try { if (lastFlashBak === null) localStorage.removeItem("toiki-last-flash"); else localStorage.setItem("toiki-last-flash", lastFlashBak); } catch (_) {}
     refreshExportState();
+    // ---- Round 11: single selected device, port state machine lock, auto-reconnect during a run
+    ok("auto-reconnect toggle defaults on and the compact link status line sits in Monitor",
+      !!$("autoReconnect") && $("autoReconnect").checked === true && state.autoReconnect === true &&
+      $("autoReconnect").closest(".link-row")?.parentElement === $("measure").querySelector(":scope > .panel-body") &&
+      !!$("linkStatus") && !!$("linkHelpBtn") && /BMP585/.test($("linkHelpBtn").dataset.help || "") && /cannot re-initialise/.test($("linkHelpBtn").dataset.help || ""),
+      `checked ${$("autoReconnect")?.checked}`);
+    const lockBak = { owner: state.portOwner, measuring: state.measuring, flash: state.flash.status };
+    state.measuring = false; state.portOwner = null; state.flash.status = "idle";
+    const lcFlash = claimPort("flash");
+    const lcMeasure = claimPort("measure");
+    const lcOwner = state.portOwner;
+    const lcFlashAgain = claimPort("flash");
+    releasePortOwner("flash");
+    const lcMeasureOk = claimPort("measure");
+    releasePortOwner("measure");
+    const ioOrder = [];
+    const [ioA, ioB] = await Promise.all([
+      serialLocked("io-a", async () => { ioOrder.push("a-start"); await sleep(25); ioOrder.push("a-end"); return 1; }),
+      serialLocked("io-b", async () => { ioOrder.push("b-start"); await sleep(5); ioOrder.push("b-end"); return 2; }),
+    ]);
+    state.portOwner = "measure"; state.measuring = true;
+    const lcFlashWhile = claimPort("flash");
+    const lcConnectWhile = claimPort("connect");
+    const lcOwnerWhile = state.portOwner;
+    state.measuring = false; state.portOwner = null; state.flash.status = lockBak.flash;
+    ok("port state machine lock: one owner at a time (Start/Flash/connect/reconnect); concurrent open/close calls run one at a time and never interleave",
+      lcFlash && !lcMeasure && lcOwner === "flash" && lcFlashAgain && lcMeasureOk && ioA === 1 && ioB === 2 && ioOrder.join(",") === "a-start,a-end,b-start,b-end" && !lcFlashWhile && !lcConnectWhile && lcOwnerWhile === "measure",
+      `owner ${lcOwner}, flash during measure ${lcFlashWhile}, connect during measure ${lcConnectWhile}, io ${ioOrder.join(">")}`);
+    const pdSessLS = localStorage.getItem("toiki-session");
+    const pdMode = state.mode;
+    const pdComponents = selectedComponentIds(), pdAlias = $("s-build-custom").value;
+    state.mode = "serial";
+    const pdPort = { getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }) };
+    const pdDev = { id: uuid(), kind: "real", chip: "ESP32-S3", mac: "AA:BB:CC:DD:EE:FF", features: "WiFi, BLE", fwVersion: "unreported", verify: "Boot banner seen (SEN-01 bring-up)", portLabel: "USB 303a:1001", usb: { vendorId: 0x303a, productId: 0x1001 }, port: pdPort, transport: null, loader: null, identified: true, needsIdentify: false };
+    state.devices = [pdDev]; state.activeDeviceId = pdDev.id; state.device = deviceSnapshot(pdDev);
+    persistDevice();
+    state.devices = []; state.activeDeviceId = null; state.device = null;
+    restoreDevice();
+    restoreDevice(); // a second load must not add a second row
+    const pdRestored = activeDevice();
+    setSelectedComponents(["A1", "A2"]); $("s-build-custom").value = "bench rig"; persistSession();
+    setSelectedComponents([]); $("s-build-custom").value = "";
+    restoreSession(JSON.parse(localStorage.getItem("toiki-session") || "{}"));
+    const pdBuildOk = hardwareBuildId() === "HW-5483+6413" && buildAlias() === "bench rig" && componentsValue() === "A1;A2";
+    const pdRowOk = state.devices.filter((d) => d.kind === "real").length === 1 && pdRestored && pdRestored.id === state.activeDeviceId && pdRestored.chip === "ESP32-S3" && pdRestored.mac === "AA:BB:CC:DD:EE:FF" && pdRestored.portLabel === "USB 303a:1001" && pdRestored.port === null && $("measureDevice").textContent.includes("ESP32-S3") && $("measureDevice").textContent.includes("same row");
+    ok("one selected device: identity and hardware build/components survive a reload as one row reused by Device card and Monitor (no second undifferentiated row)",
+      pdRowOk && pdBuildOk, `rows ${state.devices.length}, active ${pdRestored?.chip}/${pdRestored?.mac}, build ${hardwareBuildId()} alias ${buildAlias()}`);
+    setSelectedComponents(pdComponents); $("s-build-custom").value = pdAlias; restoreSession(JSON.parse(pdSessLS || "{}"));
+    state.mode = pdMode; state.devices = []; state.activeDeviceId = null; state.device = null; try { localStorage.removeItem("toiki-device"); } catch (_) {}
+    renderDevices(); refreshBuildPreview();
+    class FakePipeReadable {
+      constructor() { this.queue = []; this.pending = null; this.error = null; this.ended = false; this.cancelled = false; }
+      push(text) { this.queue.push(text); this._wake(); }
+      fail(err) { this.error = err instanceof Error ? err : new Error(String(err || "device lost")); this._wake(); }
+      end() { this.ended = true; this._wake(); }
+      cancel() { this.cancelled = true; this._wake(); }
+      _wake() { if (this.pending) { const p = this.pending; this.pending = null; p(); } }
+      async read() {
+        while (true) {
+          if (this.cancelled) return { value: undefined, done: true };
+          if (this.queue.length) return { value: this.queue.shift(), done: false };
+          if (this.error) { const e = this.error; this.error = null; throw e; }
+          if (this.ended) return { value: undefined, done: true };
+          await new Promise((r) => { this.pending = r; });
+        }
+      }
+      pipeThrough() { const self = this; return { getReader: () => ({ read: () => self.read(), cancel: async () => { self.cancel(); }, releaseLock: () => {} }) }; }
+    }
+    class FakeStreamPort {
+      constructor(info) { this.info = info || { usbVendorId: 0x303a, usbProductId: 0x1001 }; this.readable = null; this.writable = null; this.stream = null; this.opens = 0; this.closes = 0; this.signals = []; }
+      getInfo() { return this.info; }
+      async setSignals(s) { this.signals.push(s); }
+      async open() {
+        if (this.readable) { const e = new Error("The port is already open."); e.name = "InvalidStateError"; throw e; }
+        this.opens++;
+        this.stream = new FakePipeReadable();
+        this.readable = this.stream;
+        this.writable = { locked: false, getWriter: () => ({ write: async () => {}, releaseLock: () => {} }) };
+      }
+      async close() { this.closes++; this.readable = null; this.writable = null; }
+      push(text) { if (this.stream) this.stream.push(text); }
+      fail(err) { if (this.stream) this.stream.fail(err); }
+    }
+    const pollUntil = async (cond, ms = 1500) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (cond()) return true; await sleep(8); } return cond(); };
+    const rcBak = {
+      mode: state.mode, devices: state.devices, active: state.activeDeviceId, device: state.device,
+      portOwner: state.portOwner, portState: state.portState, autoReconnect: state.autoReconnect, link: state.link,
+      granted: state.grantedPortsProvider, trace: state.trace, traceBadRows: state.traceBadRows, badEx: state.measureBadExamples,
+      stopsLen: state.stops.length, shown: state.metricsShownFor, measuring: state.measuring, finished: state.measureFinished,
+      done: state.measureDone, doneResolve: state.measureDoneResolve, startWall: state.measureStartWall, reqS: state.measureRequestedS,
+      test: state.measureTest, resetLogged: state.measureResetLogged, lostCount: state.measureLinkLostCount, reconCount: state.measureReconnectCount,
+      lostMs: state.measureLinkLostMs, lostAt: state.measureLostAt, stopReq: state.measureStopRequested, measureCancel: state.measureCancel,
+      measureWake: state.measureWake, measurePort: state.measurePort, measureOnSerialConnect: state.measureOnSerialConnect, measureOnSerialDisconnect: state.measureOnSerialDisconnect,
+      deviceLS: localStorage.getItem("toiki-device"), settingsLS: localStorage.getItem("toiki-settings"), metricsHidden: $("metrics").hidden,
+    };
+    const makeFakeDev = (port) => ({ id: uuid(), kind: "real", chip: "ESP32-S3", mac: "AA:BB:CC:DD:EE:FF", features: "WiFi, BLE", fwVersion: "unreported", verify: "No flash yet", portLabel: portLabelFor(port), usb: { vendorId: 0x303a, productId: 0x1001 }, port, transport: null, loader: null, identified: false, needsIdentify: true });
+    const prepMeasure = (dev, durationS) => {
+      state.mode = "serial"; state.devices = [dev]; state.activeDeviceId = dev.id; state.device = deviceSnapshot(dev);
+      state.measuring = true; state.measureFinished = false; state.trace = []; state.traceBadRows = 0; state.measureBadExamples = [];
+      state.measureRequestedS = durationS; state.measureTest = "M-02"; state.measureStartWall = Date.now(); state.measureResetLogged = false;
+      state.measureStopRequested = false; state.measureLinkLostCount = 0; state.measureReconnectCount = 0; state.measureLinkLostMs = 0; state.measureLostAt = 0;
+      state.link = { state: "idle", attempts: 0, needPick: false };
+      state.measureDone = new Promise((resolve) => { state.measureDoneResolve = resolve; });
+      state.portOwner = "measure"; state.portState = "measuring"; state.autoReconnect = true; $("autoReconnect").checked = true;
+      state.flash.status = "idle";
+      renderLinkStatus();
+    };
+    // Auto-reconnect during a run: link lost -> retry -> browser connect event -> reopen -> same run.
+    const rp1 = new FakeStreamPort(), rp2 = new FakeStreamPort();
+    const devR = makeFakeDev(rp1);
+    let granted = [];
+    state.grantedPortsProvider = async () => granted.slice();
+    prepMeasure(devR, 0.5);
+    const runR = realMeasure("M-02", 0.5, 150, 0);
+    setTimeout(() => rp1.push("t_ms,pa\n0,101325.00\n10,101325.10\n20,101325.20\n"), 25);
+    setTimeout(() => rp1.fail(new Error("device lost")), 45);
+    const lostTextOk = await pollUntil(() => /link lost — reconnecting\.\.\./.test($("linkStatus").textContent), 700);
+    granted = [rp2];
+    if (state.measureOnSerialConnect) state.measureOnSerialConnect(rp2);
+    const reconnectedOk = await pollUntil(() => state.measureReconnectCount === 1 && /reconnected/.test($("linkStatus").textContent), 900);
+    const pushP2 = setInterval(() => { if (rp2.readable) { clearInterval(pushP2); rp2.push("30,101325.30\n40,101325.40\n50,101325.50\n60,101325.60\n"); } }, 8);
+    await runR;
+    clearInterval(pushP2);
+    releasePortOwner("measure");
+    const stopR = state.stops[state.stops.length - 1];
+    const hostRowsOk = state.trace.length >= 6 && state.trace.every((r) => Number.isFinite(r.host_ms) && r.host_ms >= 0) && state.trace.every((r, i) => i === 0 || r.host_ms >= state.trace[i - 1].host_ms);
+    const traceR = traceCsv(stopR).trim().split("\n");
+    const csvR = sessionCsv();
+    const stopIdR = String(state.stops.length - 1);
+    const linkCsvOk = csvR.rows.find((r) => r.stop === stopIdR && r.metric === "trace.link_lost")?.value === "1" && csvR.rows.find((r) => r.stop === stopIdR && r.metric === "trace.link_reconnected")?.value === "1";
+    ok("auto-reconnect during a run: stream loss marks the link lost, keeps rows and host arrival times, reopens on the connect event into the same run, and replaces the row's port",
+      lostTextOk && reconnectedOk && hostRowsOk && devR.port === rp2 && state.devices.length === 1 && stopR.metrics.link_lost_count === 1 && stopR.metrics.link_reconnected_count === 1 && /link lost x1/.test($("mQuality").textContent) && /reconnected x1/.test($("mQuality").textContent) && !/— OK/.test($("mQuality").textContent) && traceR[0].includes("host_ms") && traceR.length - 1 >= 6 && linkCsvOk && stopR.verdict === "fail" && !actionDisabled($("dlCsvBtn")) && parseFloat($("liveT").textContent) >= 0 && !/-/.test($("liveT").textContent),
+      `lost ${lostTextOk}, reconnected ${reconnectedOk}, rows ${state.trace.length}, quality "${$("mQuality").textContent.slice(0, 80)}"`);
+    // Reconnect failure: port never returns before the wall-clock duration; partial run kept and exportable.
+    const pf = new FakeStreamPort();
+    const devF = makeFakeDev(pf);
+    granted = [];
+    prepMeasure(devF, 0.4);
+    const logStartF = state.logText.length;
+    const runF = realMeasure("M-02", 0.4, 150, 0);
+    setTimeout(() => pf.push("t_ms,pa\n0,101325.00\n10,101325.10\n20,101325.20\n"), 25);
+    setTimeout(() => pf.fail(new Error("device lost")), 45);
+    const failReconnectMsg = await pollUntil(() => state.link.needPick === true && /press Select in the Device card/i.test(state.logText.slice(logStartF)), 700);
+    await runF;
+    releasePortOwner("measure");
+    const stopF = state.stops[state.stops.length - 1];
+    ok("reconnect failure at duration end: no port picked by the browser -> useful Select message, partial rows kept, coverage and quality note, export stays enabled, never auto-passes",
+      failReconnectMsg && state.trace.length === 3 && stopF.verdict === "fail" && stopF.metrics.link_lost_count === 1 && stopF.metrics.link_reconnected_count === 0 && /link lost x1/.test($("mQuality").textContent) && !/— OK/.test($("mQuality").textContent) && !actionDisabled($("dlCsvBtn")) && !actionDisabled($("dlTraceBtn")) && state.devices.length === 1 && state.devices[0] === devF && !isPortOpen(pf),
+      `msg ${failReconnectMsg}, rows ${state.trace.length}, verdict ${stopF?.verdict}, quality "${$("mQuality").textContent.slice(0, 90)}"`);
+    // Stop during reconnect: cancels the retry wait, closes the port, finishes the partial run.
+    const ps = new FakeStreamPort();
+    const devS = makeFakeDev(ps);
+    granted = [];
+    prepMeasure(devS, 2.0);
+    const runS = realMeasure("M-02", 2.0, 150, 0);
+    setTimeout(() => ps.push("t_ms,pa\n0,101325.00\n10,101325.10\n"), 20);
+    setTimeout(() => ps.fail(new Error("device lost")), 40);
+    const stopLostOk = await pollUntil(() => state.link.state === "reconnecting" && /link lost — reconnecting/.test($("linkStatus").textContent), 700);
+    const tStop = Date.now();
+    stopMeasurement("user");
+    const stopDoneFast = await pollUntil(() => state.measureFinished === true, 900);
+    await runS;
+    releasePortOwner("measure");
+    const stopS = state.stops[state.stops.length - 1];
+    ok("Stop during reconnect: cancels the wait and releases the port reliably, finishes the partial run, keeps the selected device row for the next Start",
+      stopLostOk && stopDoneFast && (Date.now() - tStop) < 800 && state.trace.length === 2 && stopS.verdict === "fail" && stopS.metrics.link_lost_count === 1 && !isPortOpen(ps) && state.devices.includes(devS) && state.activeDeviceId === devS.id && !actionDisabled($("dlCsvBtn")) && parseFloat($("liveT").textContent) >= 0 && !/-/.test($("liveT").textContent),
+      `seen ${stopLostOk}, done ${stopDoneFast} in ${Date.now() - tStop} ms, rows ${state.trace.length}, row kept ${state.devices.includes(devS)}`);
+    // Auto-reconnect off: first loss finishes the run with the partial rows.
+    const po = new FakeStreamPort();
+    const devO = makeFakeDev(po);
+    granted = [];
+    prepMeasure(devO, 2.0);
+    state.autoReconnect = false; $("autoReconnect").checked = false;
+    const tOff = Date.now();
+    const runO = realMeasure("M-02", 2.0, 150, 0);
+    setTimeout(() => po.push("t_ms,pa\n0,101325.00\n10,101325.10\n"), 20);
+    setTimeout(() => po.fail(new Error("device lost")), 40);
+    const offLinkOk = await pollUntil(() => /link lost — auto-reconnect is off/.test($("linkStatus").textContent) || state.measureFinished, 700);
+    await runO;
+    releasePortOwner("measure");
+    const stopO = state.stops[state.stops.length - 1];
+    ok("auto-reconnect off: first loss finishes at once with the partial rows, link lost note and export available (no retry)",
+      offLinkOk && (Date.now() - tOff) < 900 && state.trace.length === 2 && stopO.verdict === "fail" && stopO.metrics.link_lost_count === 1 && stopO.metrics.link_reconnected_count === 0 && /link lost x1/.test($("mQuality").textContent) && !actionDisabled($("dlCsvBtn")),
+      `elapsed ${Date.now() - tOff} ms, rows ${state.trace.length}, quality "${$("mQuality").textContent.slice(0, 70)}"`);
+    state.autoReconnect = true; $("autoReconnect").checked = true;
+    // Coverage across a lost-link gap: grading only, no new verdict gate.
+    const mGapHost = computeMetrics(clean100, 0, 100, 17.0);
+    const gapResumeRows = [...rows100(100), ...rows100(100, 3000)];
+    const mGapResume = computeMetrics(gapResumeRows, 0, 100, 5.0);
+    ok("host coverage across a lost-link gap drops (15.01 s covered of 17 s host ≈ 88.3%; board span 4 s of 5 s host = 80% with a counted gap) without adding a verdict gate; the board gap still FAILs via data quality",
+      Math.abs(mGapHost.coverage_pct - (15.01 / 17) * 100) < 0.02 && Math.abs(mGapHost.covered_s - 15.0) < 0.02 && mGapHost.host_elapsed_s === 17 && verdictFor("M-02", mGapHost, clean100, 15) === "pass" && mGapResume.gaps === 1 && Math.abs(mGapResume.coverage_pct - 80) < 0.1 && verdictFor("M-02", mGapResume, gapResumeRows, 15) === "fail",
+      `host ${fmt(mGapHost.coverage_pct, 1)}%, resume ${fmt(mGapResume.coverage_pct, 1)}%`);
+    try { if (rcBak.deviceLS === null) localStorage.removeItem("toiki-device"); else localStorage.setItem("toiki-device", rcBak.deviceLS); } catch (_) {}
+    try { if (rcBak.settingsLS === null) localStorage.removeItem("toiki-settings"); else localStorage.setItem("toiki-settings", rcBak.settingsLS); } catch (_) {}
+    state.mode = rcBak.mode; state.devices = rcBak.devices; state.activeDeviceId = rcBak.active; state.device = rcBak.device;
+    state.portOwner = rcBak.portOwner; state.portState = rcBak.portState; state.autoReconnect = rcBak.autoReconnect; $("autoReconnect").checked = rcBak.autoReconnect;
+    state.link = rcBak.link; state.grantedPortsProvider = rcBak.granted;
+    state.trace = rcBak.trace; state.traceBadRows = rcBak.traceBadRows; state.measureBadExamples = rcBak.badEx;
+    state.stops.splice(rcBak.stopsLen);
+    state.metricsShownFor = rcBak.shown;
+    state.measuring = rcBak.measuring; state.measureFinished = rcBak.finished; state.measureDone = rcBak.done; state.measureDoneResolve = rcBak.doneResolve;
+    state.measureStartWall = rcBak.startWall; state.measureRequestedS = rcBak.reqS; state.measureTest = rcBak.test; state.measureResetLogged = rcBak.resetLogged;
+    state.measureLinkLostCount = rcBak.lostCount; state.measureReconnectCount = rcBak.reconCount; state.measureLinkLostMs = rcBak.lostMs; state.measureLostAt = rcBak.lostAt;
+    state.measureStopRequested = rcBak.stopReq; state.measureCancel = rcBak.measureCancel; state.measureWake = rcBak.measureWake; state.measurePort = rcBak.measurePort;
+    state.measureOnSerialConnect = rcBak.measureOnSerialConnect; state.measureOnSerialDisconnect = rcBak.measureOnSerialDisconnect;
+    $("metrics").hidden = rcBak.metricsHidden;
+    renderDevices(); refreshFlashControls(); refreshExportState(); renderLinkStatus(); drawChart();
     const modeBefore = state.mode;
     $("mockBtn").click();
     const mockToggled = state.mode !== modeBefore && $("mockBtn").getAttribute("aria-pressed") === (state.mode === "mock" ? "true" : "false");
@@ -2734,10 +3468,14 @@ function init() {
   try { restoreSession(JSON.parse(localStorage.getItem("toiki-session") || "{}")); } catch (_) {}
   restoreLastFlash();
   restoreRuns();
+  restoreSettings();
   syncTransportUi();
   computeSessionId();
   checkBrowser();
   drawChart();
+  restoreDevice();
+  initSerialEvents();
+  renderLinkStatus();
   renderDevices();
   refreshFlashControls();
   refreshBuildPreview();
@@ -2752,7 +3490,20 @@ function init() {
   log("Loaded. Mode: real device.");
 
   $("mockBtn").addEventListener("click", () => {
+    if (state.measuring) { log("Busy: stop the measurement before switching between Real and Mock."); return; }
     applyMode(state.mode === "mock" ? "serial" : "mock");
+  });
+  $("autoReconnect")?.addEventListener("change", () => {
+    state.autoReconnect = !!$("autoReconnect").checked;
+    persistSettings();
+    log(`Auto-reconnect ${state.autoReconnect ? "on" : "off"} (host Feather USB serial link only; the BMP585 sensor is firmware-owned and host reconnect cannot re-initialise it).`);
+    renderLinkStatus();
+    if (!state.autoReconnect && state.measuring && state.link.state === "reconnecting") {
+      state.link.state = "lost";
+      state.measureStopRequested = true;
+      setMeasureState("link lost");
+      if (typeof state.measureWake === "function") state.measureWake();
+    }
   });
   const onRateChange = () => { updateRateHelper(); recalcLastVerdict(); };
   $("m-expected-rate")?.addEventListener("input", onRateChange);
@@ -2770,7 +3521,7 @@ function init() {
   });
   $("s-commit").addEventListener("input", () => { if (state.bin) setBin(new File([state.bin.data], state.bin.name)); });
   window.addEventListener("beforeunload", () => { cleanupSerial(); });
-  if ("serial" in navigator) navigator.serial.getPorts().then(async (ports) => {
+  if ("serial" in navigator && typeof navigator.serial.getPorts === "function") navigator.serial.getPorts().then(async (ports) => {
     for (const pt of ports) { if (pt.readable) { try { await pt.close(); log("Closed a previously-open granted port on load."); } catch (_) {} } }
   }).catch(() => {});
   $("confirmYesBtn").addEventListener("click", () => settleConfirm(true));
@@ -2796,13 +3547,16 @@ function init() {
   $("binFile").addEventListener("change", () => { const f = $("binFile").files?.[0]; if (f) setBin(f); });
 
   $("connectBtn").addEventListener("click", async () => {
-    setFlashStatus(state.mode === "mock" ? "Connecting mock device…" : "Connecting — pick the USB serial port in the browser dialog.", "info");
-    setFlashState("connecting");
-    const ok = await connectAndIdentify();
-    setFlashState("idle");
-    const d = activeDevice();
-    if (ok && d) setFlashStatus(`Connected: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""}${d.kind === "mock" ? " (mock)" : " · " + (d.portLabel || "USB serial")}.`, "ok");
-    else if (!ok) { log("Connect failed — see log above."); setFlashStatus("Connect failed. See the log for the reason, fix it, then press Select again.", "bad"); }
+    if (!claimPort("connect")) return;
+    try {
+      setFlashStatus(state.mode === "mock" ? "Connecting mock device…" : "Connecting — pick the USB serial port in the browser dialog.", "info");
+      setFlashState("connecting");
+      const ok = await connectAndIdentify();
+      setFlashState("idle");
+      const d = activeDevice();
+      if (ok && d) setFlashStatus(`Connected: ${d.chip}${d.mac && d.mac !== "—" ? " · MAC " + d.mac : ""}${d.kind === "mock" ? " (mock)" : " · " + (d.portLabel || "USB serial")}.`, "ok");
+      else if (!ok) { log("Connect failed — see log above."); setFlashStatus("Connect failed. See the log for the reason, fix it, then press Select again.", "bad"); }
+    } finally { releasePortOwner("connect"); }
   });
   $("binOffset").addEventListener("change", refreshFlashControls);
   $("flashBtn").addEventListener("click", () => { if (actionDisabled($("flashBtn"))) return; flashBin(); });
@@ -2814,16 +3568,7 @@ function init() {
     log("Cancel requested — aborting flash…");
   });
   $("startMeasureBtn").addEventListener("click", startMeasure);
-  $("stopMeasureBtn").addEventListener("click", () => {
-    if (!state.measuring) return;
-    if (state.mode === "mock") {
-      clearInterval(state.measureTimer);
-      finishMeasure(state.measureTest || $("m-test").value);
-    } else {
-      if (state.measureCancel) state.measureCancel();
-      log("Stop requested — releasing the serial port…");
-    }
-  });
+  $("stopMeasureBtn").addEventListener("click", () => stopMeasurement("user"));
   $("dlCsvBtn").addEventListener("click", () => { if (actionDisabled($("dlCsvBtn"))) return; doExport("csv"); });
   $("dlTraceBtn").addEventListener("click", () => { if (actionDisabled($("dlTraceBtn"))) return; doExport("trace"); });
   $("dlJsonBtn").addEventListener("click", () => { if (actionDisabled($("dlJsonBtn"))) return; doExport("json"); });

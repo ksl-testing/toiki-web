@@ -237,7 +237,12 @@
             <label class="field"><span class="help-label" data-help="Data rate the firmware should deliver, in samples per second. Default 100 Hz for the fixed SEN-01 firmware (about 100.0 Hz); editable. Actual rate is measured from row timestamps; a difference over 10% fails the run. Changing this field recomputes the last verdict from its stored trace; rerun for a fresh measurement.">Data Rate</span><input id="m-expected-rate" type="number" min="0" step="any" value="100"></label>
           </div>
           <p class="rate-helper" id="rateHelper" aria-live="polite">Data rate: expected <strong id="rateExpected">100</strong> Hz · measured <strong id="rateMeasured">—</strong> Hz</p>
-          <p class="field-note" id="measureDevice">Shared device: none connected — Start will ask for a port and keep it as the shared device.</p>
+          <p class="field-note" id="measureDevice">Shared selected device: none — press Select in the Device card first (first pick stays manual). Device card and Monitor use this same row and port.</p>
+          <div class="link-row">
+            <span id="linkStatus" class="link-status" role="status" aria-live="polite">link: no device selected — press Select in the Device card</span>
+            <label class="link-toggle"><input id="autoReconnect" type="checkbox" checked><span>Auto-reconnect</span></label>
+            <button class="help" id="linkHelpBtn" type="button" aria-label="About link status and auto-reconnect" data-help="Auto-reconnect (default on, host Feather USB serial link only): when the serial link drops during a measurement, the wall clock keeps running, every row already collected is kept with its host arrival time, and the page retries the granted port with a short backoff and reopens it on a browser connect event (Espressif USB-JTAG 303a:1001). First pick stays manual: if the board re-enumerates into a port the browser has not granted, stop the run, then press Select in the Device card; collected rows are kept and export stays available. The BMP585 sensor is firmware-owned: host reconnect only reopens the USB serial link and cannot re-initialise the sensor.">?</button>
+          </div>
           <div class="measure-controls">
             <div class="actions measure-actions">
               <button id="startMeasureBtn" class="btn btn-primary" type="button">Start measurement</button>

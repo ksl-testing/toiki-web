@@ -558,6 +558,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-dim)
 .live { display: flex; gap: var(--s-5); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--muted); }
 .live strong { color: var(--text); font-size: var(--fs-sm); font-weight: 600; }
 .data-grid .field-note { line-height: 18px; }
+.link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; margin-top: var(--s-3); font-size: var(--fs-sm); line-height: 18px; }
+.link-status { flex: 1 1 150px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.link-status.is-ok { color: var(--ok); }
+.link-status.is-warn { color: var(--warn); }
+.link-status.is-bad { color: var(--bad); }
+.link-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.link-toggle input { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); }
+.link-row .help { flex: none; }
 #traceChart { display: block; flex: 1 1 112px; margin-top: var(--s-3); }
 .metrics { margin-top: var(--s-3); }
 /* Round 10: Data quality stacks its label above the value so the coverage,
