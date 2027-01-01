@@ -2403,3 +2403,64 @@ coverage shown (`coverage 98.9% (2.0 s of 2.0 s) · resets 0 · longest gap 0 ms
 — OK`), export after reload with no `.bin` enabled, CSV 24 columns, JSON
 schema 3, bin SHA carried. Unverified: real hardware (reset-line fix, first
 Start, SEN-01 stream), touch, Firefox/Safari.
+
+## Round 11 — single device session, port state machine lock, auto-reconnect during a run (2026-12-31, round 11)
+
+1. **One selected device/stack.** Device card and Monitor use the same active
+   device row and port. `realMeasure` no longer creates a second row: it uses
+   the selected row, releases the esptool transport if needed, and attaches
+   the port to that row. `persistDevice()` saves the selected real device
+   identity (chip, MAC, features, port label, USB IDs) in `localStorage`
+   `toiki-device`; `restoreDevice()` rebuilds one row on reload and
+   `findGrantedPortForDevice()` reuses a browser-granted port from
+   `navigator.serial.getPorts()` (matching 303a:1001) without a new pick.
+   Hardware build/components still persist in `toiki-session`. First pick
+   stays manual.
+2. **Port state machine and lock.** `state.portOwner` (connect/flash/backup/
+   measure) with `claimPort`/`releasePortOwner`; `serialLocked` serializes all
+   open/close calls. `state.portState` runs disconnected, identified,
+   flashing, measuring, lost, reconnecting, stopped. Start/Flash/Backup/Select
+   refuse while another owner holds the port; buttons disable while measuring
+   or flashing; Stop releases the port, cancels reconnect waits and keeps the
+   device row; × during a measurement stops it before releasing.
+3. **Auto-reconnect during a run.** Stream error, stream close or
+   `navigator.serial` `disconnect` marks the link lost (`link lost —
+   reconnecting...`), keeps the wall clock ticking (250 ms UI clock) and keeps
+   every collected row with `host_ms`. Retries the granted Feather port with
+   backoff [250, 500, 800, 1200, 1600, 2000] ms while the duration runs; a
+   browser `connect` event for the matching port wakes the retry and reopens
+   it into the same run (`link: reconnected`). No return before duration or
+   Stop -> finish with partial rows and coverage, Export enabled, no
+   auto-pass. Auto-reconnect toggle defaults on; off finishes at first loss.
+   If the browser will not reopen the port without a user pick, the log and
+   link line say `needs a user pick in Device after Stop`; rows are kept.
+   Host reconnect is the Feather USB serial link only; the BMP585 is
+   firmware-owned and host reconnect cannot re-init it.
+4. **Pass 10 kept.** USB-JTAG RTS/DTR clear before close and after open,
+   close retries, timestamp-reset segments, coverage/quality fields, Raw
+   serial toggle, export without a `.bin`.
+5. **Attribution.** `getPorts()`, `connect`/`disconnect` event handling and
+   simple port handling adapted from GoogleChromeLabs/serial-terminal
+   (Copyright 2019 Google LLC, Apache License 2.0); rewritten for one selected
+   device with a lock and in-run reconnect; no upstream file copied verbatim.
+6. **UI check.** Monitor link row (`#linkStatus`, `Auto-reconnect` checkbox,
+   `(?)` help) and Data quality row viewed at 900×900 and 390×844 after a mock
+   run: link text not clipped, row inside the Monitor card, no overlap with
+   the toggle or help, no page horizontal scroll, quality row 241 px / 350 px
+   wide, no clipping. Screenshots `docs/ui-review-alt/round11-900-data.png`,
+   `round11-390-data.png` (viewed).
+
+Checks: `node --check app.js` OK; selftest **123 PASS / 0 FAIL** local at
+900×900 and 390×844, 0 page errors (was 115; +8: auto-reconnect toggle/link
+row, port lock and serialized I/O, single-device identity/build persistence,
+reconnect success via fake connect event, reconnect failure at duration end,
+Stop during reconnect, auto-reconnect off, host coverage across a gap +
+partial-run export/`trace.link_*`/host_ms). Local mock flow at 900 and 390:
+0 dialogs, 0 errors, partial Stop run exportable (FAIL, coverage shown), pass
+run after, reload persists build `HW-258+5483`, alias `bench rig`, components
+`A6;A1` and the auto-reconnect toggle; export enabled after reload; CSV 24
+columns with `trace.covered_s`, `trace.host_elapsed_s`, `trace.coverage_pct`,
+`trace.link_lost`, `trace.link_reconnected`, `trace.link_lost_ms`. Unverified:
+real hardware (link loss, re-enumeration, browser connect/disconnect events,
+reopen into the same run, Stop during reconnect, sensor re-init), touch,
+Firefox/Safari.
